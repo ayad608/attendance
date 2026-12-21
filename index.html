@@ -85,7 +85,9 @@ const ROLE_AR={admin:'مسؤول',payroll:'مسؤول المرتبات',employee
 
 let A=null,DB=null,api=null;
 let me=null, myReq=null, todayRow=null, hist=[], team=[], pending=[], dayRows=[], daySel=null;
-let view={name:'boot',err:'',tab:'home',busy:false,edit:null};
+let payAll={}, myPay=null, myAdv=[], myMonths=[], payMonths=[], payAdv=[];
+let chatMsgs=[], chatUnsub=null;
+let view={name:'boot',err:'',tab:'home',busy:false,edit:null,paysheet:null,chatDraft:'',chatAuto:false};
 
 /* ================= أدوات ================= */
 const $=s=>document.querySelector(s);
@@ -115,6 +117,15 @@ function dayLabel(day){
   const [y,m,d]=day.split('-').map(Number);
   const dt=new Date(Date.UTC(y,m-1,d,12));
   return new Intl.DateTimeFormat('ar-EG-u-nu-latn',{timeZone:'UTC',weekday:'long',day:'numeric',month:'long'}).format(dt);
+}
+const NF=new Intl.NumberFormat('ar-EG-u-nu-latn',{maximumFractionDigits:2});
+function money(n){if(n==null||n===''||isNaN(Number(n)))return '—';return NF.format(Number(n))+' ج.م'}
+function ymNow(){return cairoDay().slice(0,7)}
+function ymLabel(ym){
+  if(!ym)return '';
+  const [y,m]=String(ym).split('-').map(Number);
+  if(!y||!m)return String(ym);
+  return new Intl.DateTimeFormat('ar-EG-u-nu-latn',{timeZone:'UTC',month:'long',year:'numeric'}).format(new Date(Date.UTC(y,m-1,1,12)));
 }
 function cairoToDate(day,hhmm){
   if(!hhmm)return null;
@@ -159,6 +170,7 @@ async function initFB(){
   api={
     doc:fsM.doc,getDoc:fsM.getDoc,setDoc:fsM.setDoc,updateDoc:fsM.updateDoc,deleteDoc:fsM.deleteDoc,
     collection:fsM.collection,query:fsM.query,where:fsM.where,limit:fsM.limit,getDocs:fsM.getDocs,
+    orderBy:fsM.orderBy,onSnapshot:fsM.onSnapshot,
     serverTimestamp:fsM.serverTimestamp,deleteField:fsM.deleteField,
     signIn:auM.signInWithEmailAndPassword,signOut:auM.signOut,createUser:auM.createUserWithEmailAndPassword,
     resetMail:auM.sendPasswordResetEmail,onAuth:auM.onAuthStateChanged
@@ -235,6 +247,97 @@ async function loadDay(day){
   }catch(e){dayRows=[]}
 }
 
+/* ================= مرتبات وشات ================= */
+async function loadMyPay(){
+  myPay=null;myAdv=[];myMonths=[];
+  if(!me)return;
+  try{const d=await api.getDoc(api.doc(DB,'payroll',me.uid));myPay=d.exists()?d.data():null}catch(e){myPay=null}
+  try{
+    const s=await api.getDocs(api.query(api.collection(DB,'advances'),api.where('uid','==',me.uid),api.limit(100)));
+    myAdv=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(b.day||'').localeCompare(String(a.day||'')));
+  }catch(e){myAdv=[]}
+  try{
+    const s=await api.getDocs(api.collection(DB,'payroll',me.uid,'months'));
+    myMonths=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(b.ym||'').localeCompare(String(a.ym||'')));
+  }catch(e){myMonths=[]}
+}
+async function loadPayAll(){
+  payAll={};
+  try{
+    const s=await api.getDocs(api.collection(DB,'payroll'));
+    s.docs.forEach(d=>{payAll[d.id]=d.data()||{}});
+  }catch(e){payAll={}}
+}
+async function loadPaySel(uid){
+  payMonths=[];payAdv=[];
+  if(!uid)return;
+  try{
+    const s=await api.getDocs(api.collection(DB,'payroll',uid,'months'));
+    payMonths=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(b.ym||'').localeCompare(String(a.ym||'')));
+  }catch(e){payMonths=[]}
+  try{
+    const s=await api.getDocs(api.query(api.collection(DB,'advances'),api.where('uid','==',uid),api.limit(200)));
+    payAdv=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(b.day||'').localeCompare(String(a.day||'')));
+  }catch(e){payAdv=[]}
+}
+async function saveSalary(uid,base){
+  const t=team.find(x=>x.uid===uid)||{};
+  try{
+    await api.setDoc(api.doc(DB,'payroll',uid),{uid,name:t.name||'',base:Number(base)||0,updatedAt:api.serverTimestamp(),updatedBy:me.uid},{merge:true});
+    toast('اتحفظ المرتب');
+    await loadPayAll();render();
+  }catch(e){view.err=errMsg(e);render()}
+}
+async function addAdvance(uid,amount,day,note){
+  const amt=Number(amount);
+  if(!(amt>0)){toast('اكتب مبلغ صحيح');return}
+  const d=day||cairoDay();
+  const t=team.find(x=>x.uid===uid)||{};
+  try{
+    await api.setDoc(api.doc(DB,api.collection(DB,'advances')),{uid,name:t.name||'',amount:amt,day:d,ym:d.slice(0,7),note:String(note||'').trim(),by:me.uid,byName:me.name||'',at:api.serverTimestamp()});
+    toast('اتسجلت السلفة');
+    await loadPaySel(uid);render();
+  }catch(e){view.err=errMsg(e);render()}
+}
+async function delAdvance(id){
+  try{
+    await api.deleteDoc(api.doc(DB,'advances',id));
+    toast('اتمسحت السلفة');
+    if(view.paysheet)await loadPaySel(view.paysheet.uid);
+    render();
+  }catch(e){view.err=errMsg(e);render()}
+}
+async function saveMonth(uid,ym,base,adv,ded,bonus,note){
+  if(!ym){toast('اختار الشهر');return}
+  const b=Number(base)||0,a=Number(adv)||0,d=Number(ded)||0,bo=Number(bonus)||0;
+  const net=b-a-d+bo;
+  try{
+    await api.setDoc(api.doc(DB,'payroll',uid,'months',ym),{ym,base:b,adv:a,ded:d,bonus:bo,net,note:String(note||'').trim(),updatedAt:api.serverTimestamp(),updatedBy:me.uid},{merge:true});
+    toast('اتحفظ شهر '+ymLabel(ym));
+    await loadPaySel(uid);render();
+  }catch(e){view.err=errMsg(e);render()}
+}
+function openChat(){
+  if(chatUnsub)return;
+  try{
+    const q=api.query(api.collection(DB,'chat'),api.orderBy('at','desc'),api.limit(60));
+    chatUnsub=api.onSnapshot(q,s=>{
+      chatMsgs=s.docs.map(d=>({id:d.id,...d.data()})).reverse();
+      if(view.tab==='chat')render();
+    },()=>{chatMsgs=[]});
+  }catch(e){}
+}
+async function sendChat(txt){
+  const t=String(txt||'').trim();
+  if(!t||!me)return;
+  if(t.length>2000){toast('الرسالة طويلة — ٢٠٠٠ حرف بالكتير');return}
+  try{
+    await api.setDoc(api.doc(DB,api.collection(DB,'chat')),{uid:me.uid,name:me.name||'',text:t,at:api.serverTimestamp()});
+    view.chatDraft='';view.chatAuto=true;
+    const el=$('#cmsg');if(el)el.value='';
+  }catch(e){toast(errMsg(e))}
+}
+
 /* ================= عمليات ================= */
 async function doLogin(email,pw){
   if(view.busy)return;
@@ -275,7 +378,7 @@ async function doSignup(name,email,pw,code){
     view.busy=false;view.err=errMsg(e);render();
   }
 }
-async function doLogout(){try{await api.signOut(A)}catch(e){}}
+async function doLogout(){if(chatUnsub){try{chatUnsub()}catch(e){}chatUnsub=null}chatMsgs=[];myPay=null;myAdv=[];myMonths=[];payAll={};payMonths=[];payAdv=[];view.paysheet=null;view.chatDraft='';try{await api.signOut(A)}catch(e){}}
 async function checkIn(){
   if(!me)return;
   if(!online()){toast('محتاج نت عشان تسجل. الوقت بيتحسب من السيرفر مش من الموبايل.');return}
@@ -360,9 +463,10 @@ async function saveEdit(){
 /* ================= واجهة ================= */
 function navItems(){
   const admin=me&&me.role==='admin';
-  const items=[['home','الحضور','◉'],['history','سجلي','☰']];
+  const items=[['home','الحضور','◉']];
   if(admin)items.push(['day','اليوم','▦'],['team','الفريق','☷']);
-  items.push(['account','حسابي','☺']);
+  else items.push(['history','سجلي','☰']);
+  items.push(['chat','الشات','✉'],['pay','المرتب','﷼'],['account','حسابي','☺']);
   return items;
 }
 function shell(title,sub,body){
@@ -451,6 +555,91 @@ function accountBody(){
   </div>
   <button class="btn ghost" id="out">تسجيل خروج</button>`;
 }
+function payBody(){
+  const mgr=me&&(me.role==='payroll'||me.role==='admin');
+  return mgr?payManagerBody():payMineBody();
+}
+function payMineBody(){
+  const base=myPay?myPay.base:null;
+  const cur=ymNow();
+  const curAdv=myAdv.filter(a=>String(a.ym||'')===cur);
+  const curAdvTotal=curAdv.reduce((s,a)=>s+(Number(a.amount)||0),0);
+  const month=myMonths.find(m=>(m.ym||m.id)===cur)||null;
+  const net=month?month.net:(base!=null?(Number(base)-curAdvTotal):null);
+  return `<div class="card center">
+    <div class="muted">مرتبك الأساسي</div>
+    <div class="big">${money(base)}</div>
+    <div class="muted">${myPay?(myPay.updatedAt?'آخر تحديث '+fmtTime(myPay.updatedAt):''):'المسؤول لسه مكتبش المرتب'}</div>
+  </div>
+  <div class="card">
+    <h2>${esc(ymLabel(cur))}</h2>
+    <div class="item"><div class="g"><div class="n">الأساسي</div><div class="t">${money(base)}</div></div></div>
+    <div class="item"><div class="g"><div class="n">سلف الشهر (${curAdv.length})</div><div class="t">${curAdv.map(a=>money(a.amount)+(a.note?' · '+esc(a.note):'')).join(' · ')||'مفيش'}</div></div><b>${money(curAdvTotal)}</b></div>
+    ${month?`<div class="item"><div class="g"><div class="n">صافي الشهر المسجل</div><div class="t">خصم ${money(month.ded)} · إضافي ${money(month.bonus)}${month.note?' · '+esc(month.note):''}</div></div><b>${money(month.net)}</b></div>`:''}
+    <div class="item"><div class="g"><div class="n">${month?'صافي الشهر':'الصافي قبل الخصومات'}</div><div class="t">بيتحسب: الأساسي − السلف − الخصم + الإضافي</div></div><b>${money(net)}</b></div>
+  </div>
+  <div class="card"><h2>سلفي (${myAdv.length})</h2>
+    ${myAdv.slice(0,20).map(a=>`<div class="item"><div class="g"><div class="n">${money(a.amount)}</div><div class="t">${esc(a.day||'')}${a.note?' · '+esc(a.note):''}</div></div></div>`).join('')||'<div class="muted">مفيش سلف مسجلة.</div>'}
+  </div>
+  <div class="card"><h2>شهور مسجلة (${myMonths.length})</h2>
+    ${myMonths.slice(0,12).map(m=>`<div class="item"><div class="g"><div class="n">${esc(ymLabel(m.ym||m.id))}</div><div class="t">أساسي ${money(m.base)} · سلف ${money(m.adv)} · خصم ${money(m.ded)} · إضافي ${money(m.bonus)}</div></div><b>${money(m.net)}</b></div>`).join('')||'<div class="muted">مفيش شهور مسجلة لسه.</div>'}
+  </div>
+  <div class="muted center">المرتب والسلف بيكتبهم مسؤول المرتبات بس، ومحدش غيرك بيشوف بياناتك.</div>`;
+}
+function payManagerBody(){
+  const list=team.filter(t=>t.active!==false);
+  return `<div class="card"><h2>المرتبات (${list.length})</h2>
+    <div class="muted">اختار الموظف تكتب مرتبه وسلفه وشهوره.</div>
+    ${list.map(t=>{const p=payAll[t.uid]||{};return `<div class="item" data-pay="${esc(t.uid)}"><div class="g">
+      <div class="n">${esc(t.name||'')}</div>
+      <div class="t">${p.base!=null?'أساسي '+money(p.base):'لسه مفيش مرتب'} · ${esc(ROLE_AR[t.role]||t.role||'')}</div></div>
+      <span class="pill">تعديل</span></div>`}).join('')||'<div class="muted">مفيش موظفين معتمدين لسه.</div>'}
+  </div>`;
+}
+function paySheet(){
+  const s=view.paysheet;if(!s)return '';
+  const p=payAll[s.uid]||{};
+  const base=p.base!=null?p.base:'';
+  const advTotal=payAdv.reduce((a,x)=>a+(Number(x.amount)||0),0);
+  return `<div class="sheet" id="sheet"><div>
+    <div class="row"><b style="flex:1">${esc(s.name||'')}</b><button class="btn ghost sm" style="flex:0 0 70px" id="pclose">إغلاق</button></div>
+    <label>المرتب الأساسي في الشهر</label>
+    <input id="pbase" type="number" inputmode="decimal" value="${esc(base)}">
+    <div style="margin-top:8px"><button class="btn good sm" id="psavebase">حفظ المرتب</button></div>
+    <h2 style="margin-top:18px">سلف (${payAdv.length}) — إجمالي ${money(advTotal)}</h2>
+    ${payAdv.slice(0,15).map(a=>`<div class="item"><div class="g"><div class="n">${money(a.amount)}</div><div class="t">${esc(a.day||'')}${a.note?' · '+esc(a.note):''}</div></div>${me.role==='admin'?`<button class="btn danger sm" style="flex:0 0 60px" data-deladv="${esc(a.id)}">مسح</button>`:''}</div>`).join('')||'<div class="muted">مفيش سلف.</div>'}
+    <label>مبلغ السلفة</label><input id="aamt" type="number" inputmode="decimal" placeholder="مثال 500">
+    <label>تاريخها</label><input id="aday" type="date" value="${cairoDay()}">
+    <label>ملاحظة (اختياري)</label><input id="anote" placeholder="سبب السلفة">
+    <div style="margin-top:8px"><button class="btn sm" id="asave">تسجيل السلفة</button></div>
+    <h2 style="margin-top:18px">شهور مسجلة (${payMonths.length})</h2>
+    ${payMonths.map(m=>`<div class="item"><div class="g"><div class="n">${esc(ymLabel(m.ym||m.id))} — صافي ${money(m.net)}</div><div class="t">أساسي ${money(m.base)} · سلف ${money(m.adv)} · خصم ${money(m.ded)} · إضافي ${money(m.bonus)}</div>${m.note?`<div class="t">${esc(m.note)}</div>`:''}</div></div>`).join('')||'<div class="muted">مفيش شهور مسجلة.</div>'}
+    <h2 style="margin-top:18px">شهر جديد</h2>
+    <label>الشهر</label><input id="mym" type="month" value="${ymNow()}">
+    <div class="row"><div><label>أساسي</label><input id="mbase" type="number" inputmode="decimal" value="${esc(base)}"></div>
+      <div><label>سلف</label><input id="madv" type="number" inputmode="decimal" value="${esc(advTotal||'')}"></div></div>
+    <div class="row"><div><label>خصم</label><input id="mded" type="number" inputmode="decimal" value=""></div>
+      <div><label>إضافي</label><input id="mbonus" type="number" inputmode="decimal" value=""></div></div>
+    <label>ملاحظة</label><input id="mnote" placeholder="اختياري">
+    <div style="margin-top:8px"><button class="btn good sm" id="msave">حفظ الشهر</button></div>
+    <div class="muted center" style="margin-top:10px">الصافي بيتحسب تلقائي: الأساسي − السلف − الخصم + الإضافي.</div>
+  </div></div>`;
+}
+function chatBody(){
+  return `<div class="card">
+    <h2>شات الموظفين</h2>
+    <div class="muted">رسايل نصية بس — كل الفريق المعتمد بيشوف الشات.</div>
+    <div style="margin-top:8px" id="clist">
+      ${chatMsgs.map(m=>`<div class="item" style="align-items:flex-start"><div class="g">
+        <div class="n">${esc(m.name||'')} <span class="muted" style="font-weight:400">${fmtTime(m.at)}</span></div>
+        <div style="white-space:pre-wrap;word-break:break-word">${esc(m.text||'')}</div></div></div>`).join('')||'<div class="muted">مفيش رسايل لسه. ابدأ انت.</div>'}
+    </div>
+    <div class="row" style="margin-top:10px;align-items:flex-end">
+      <textarea id="cmsg" placeholder="اكتب رسالة…" style="min-height:46px">${esc(view.chatDraft||'')}</textarea>
+      <button class="btn sm" style="flex:0 0 76px" id="csend">إرسال</button>
+    </div>
+  </div>`;
+}
 function authBody(){
   if(view.name==='login'){
     return `<div class="card">
@@ -505,6 +694,8 @@ function render(){
     else if(view.tab==='history')body=historyBody();
     else if(view.tab==='day')body=dayBody();
     else if(view.tab==='team')body=teamBody();
+    else if(view.tab==='chat')body=chatBody();
+    else if(view.tab==='pay')body=payBody();
     else body=accountBody();
     app.innerHTML=shell('حضور وانصراف',me?(ROLE_AR[me.role]||''):'',body);
   }else{
@@ -512,7 +703,9 @@ function render(){
       ${view.err?`<div class="err">${esc(view.err)}</div>`:''}${authBody()}`;
   }
   if(view.edit)app.insertAdjacentHTML('beforeend',editSheet());
+  if(view.paysheet)app.insertAdjacentHTML('beforeend',paySheet());
   wire();
+  if(view.name==='app'&&view.tab==='chat'&&view.chatAuto){view.chatAuto=false;try{window.scrollTo(0,document.body.scrollHeight)}catch(e){}}
 }
 function editSheet(){
   const e=view.edit;
@@ -550,8 +743,27 @@ function wire(){
     if(view.tab==='history')await loadHistory();
     if(view.tab==='team')await loadTeam();
     if(view.tab==='day'){await loadTeam();await loadDay(daySel||cairoDay())}
+    if(view.tab==='chat'){openChat();view.chatAuto=true}
+    if(view.tab==='pay'){
+      if(me&&(me.role==='payroll'||me.role==='admin')){await loadTeam();await loadPayAll()}
+      else{await loadMyPay()}
+    }
     render();
   }));
+  on('#csend','click',()=>sendChat($('#cmsg')?$('#cmsg').value:''));
+  on('#cmsg','input',e=>{view.chatDraft=e.target.value});
+  on('#cmsg','keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){sendChat(e.target.value)}});
+  on('#pclose','click',()=>{view.paysheet=null;payMonths=[];payAdv=[];render()});
+  on('#psavebase','click',()=>{if(view.paysheet)saveSalary(view.paysheet.uid,$('#pbase').value)});
+  on('#asave','click',()=>{if(view.paysheet)addAdvance(view.paysheet.uid,$('#aamt').value,$('#aday').value,$('#anote').value)});
+  on('#msave','click',()=>{if(view.paysheet)saveMonth(view.paysheet.uid,$('#mym').value,$('#mbase').value,$('#madv').value,$('#mded').value,$('#mbonus').value,$('#mnote').value)});
+  document.querySelectorAll('[data-pay]').forEach(el=>el.addEventListener('click',async()=>{
+    const uid=el.dataset.pay;const t=team.find(x=>x.uid===uid)||{};
+    view.paysheet={uid,name:t.name||''};
+    await loadPaySel(uid);
+    render();
+  }));
+  document.querySelectorAll('[data-deladv]').forEach(b=>b.addEventListener('click',()=>delAdvance(b.dataset.deladv)));
   document.querySelectorAll('[data-approve]').forEach(b=>b.addEventListener('click',()=>approve(b.dataset.approve,null,'employee')));
   document.querySelectorAll('[data-role]').forEach(s=>s.addEventListener('change',()=>setRole(s.dataset.role,s.value)));
   document.querySelectorAll('[data-reset]').forEach(b=>b.addEventListener('click',()=>resetDevice(b.dataset.reset)));
