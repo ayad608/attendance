@@ -322,7 +322,9 @@ function openChat(){
   try{
     const q=api.query(api.collection(DB,'chat'),api.orderBy('at','desc'),api.limit(60));
     chatUnsub=api.onSnapshot(q,s=>{
-      chatMsgs=s.docs.map(d=>({id:d.id,...d.data()})).reverse();
+      const ms=s.docs.map(d=>({id:d.id,...d.data()}));
+      const t=x=>x.at?(x.at.toMillis?x.at.toMillis():new Date(x.at).getTime()):Date.now();
+      chatMsgs=ms.sort((a,b)=>t(a)-t(b));
       if(view.tab==='chat')render();
     },()=>{chatMsgs=[]});
   }catch(e){}
