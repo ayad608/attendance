@@ -20,3 +20,10 @@
 - الموظف مش قادر يقرأ العملاء ولا العروض ولا الأسعار ولا مرتبات زمايله.
 - المسؤول عن برنامج الحضور مش عضو في برنامج عروض الأسعار، فمش قادر يقرأ بياناته.
 - تسجيل الموظفين بكود الشركة، والطلب مبيبقاش حساب غير بعد موافقة المسؤول.
+
+## Rules and the owner code
+
+`firestore.rules` here is the tested ruleset with a placeholder owner code. The deployed
+copy uses a private code, and the first account that signs up with it becomes the admin;
+the app then creates `setup/owner` so the code can never be used again. Do not commit the
+real code: this repository is public.
