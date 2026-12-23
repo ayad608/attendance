@@ -86,6 +86,8 @@ const ROLE_AR={admin:'مسؤول',payroll:'مسؤول المرتبات',employee
 let A=null,DB=null,api=null;
 let me=null, myReq=null, todayRow=null, hist=[], team=[], pending=[], dayRows=[], daySel=null;
 let payAll={}, myPay=null, myAdv=[], myMonths=[], payMonths=[], payAdv=[];
+let custodyAll=[], myCustody=[];
+let MOD=null;
 let chatMsgs=[], chatUnsub=null;
 let view={name:'boot',err:'',tab:'home',busy:false,edit:null,paysheet:null,chatDraft:'',chatAuto:false};
 
@@ -155,6 +157,7 @@ async function initFB(){
   const [appM,auM,fsM]=await Promise.all([
     import(SDK+'firebase-app.js'),import(SDK+'firebase-auth.js'),import(SDK+'firebase-firestore.js')]);
   const app=appM.initializeApp(CFG);
+  MOD={app:appM,auth:auM,fs:fsM};
   A=auM.getAuth(app);
   let db;
   try{db=fsM.initializeFirestore(app,{localCache:fsM.persistentLocalCache({tabManager:fsM.persistentMultipleTabManager()})})}
@@ -280,6 +283,102 @@ async function loadPaySel(uid){
     payAdv=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(b.day||'').localeCompare(String(a.day||'')));
   }catch(e){payAdv=[]}
 }
+async function loadCustody(){
+  custodyAll=[];
+  try{
+    const s=await api.getDocs(api.collection(DB,'custody'));
+    custodyAll=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
+  }catch(e){custodyAll=[]}
+}
+async function loadMyCustody(){
+  myCustody=[];
+  if(!me)return;
+  try{
+    const s=await api.getDocs(api.query(api.collection(DB,'custody'),api.where('uid','==',me.uid),api.limit(100)));
+    myCustody=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
+  }catch(e){myCustody=[]}
+}
+async function addCustody(uid,item,qty,amount,note,date){
+  const emp=(team.find(x=>x.uid===uid)||{});
+  const amt=Number(amount);
+  if(!uid){toast('اختار الموظف');return}
+  if(!String(item||'').trim()){toast('اكتب اسم العهدة');return}
+  if(!(amt>=0)){toast('اكتب قيمة صحيحة');return}
+  const d=date||cairoDay();
+  try{
+    const ref=api.doc(DB,api.collection(DB,'custody'));
+    const cid=ref.id;
+    await api.setDoc(ref,{uid,name:emp.name||'',item:String(item).trim(),qty:Number(qty)||1,amount:amt,date:d,note:String(note||'').trim(),returned:'',by:me.uid,byName:me.name||'',at:api.serverTimestamp(),cashId:'cash_'+cid});
+    if(amt>0){
+      try{
+        await api.setDoc(api.doc(DB,'meta','cash_'+cid),{id:'cash_'+cid,date:d,type:'out',amount:amt,desc:'عهدة: '+String(item).trim()+(emp.name?' — '+emp.name:''),customerId:'',cat:'عهد',by:me.uid,byName:me.name||'',at:Date.now()});
+      }catch(e2){toast('العهدة اتسجلت، بس ماقدرناش نكتبها في الخزينة')}
+    }
+    toast('اتسجلت العهدة');
+    await loadCustody();render();
+  }catch(e){view.err=errMsg(e);render()}
+}
+async function markReturned(id){
+  try{
+    await api.updateDoc(api.doc(DB,'custody',id),{returned:cairoDay()});
+    toast('اتسجل الاستلام');
+    await loadCustody();render();
+  }catch(e){view.err=errMsg(e);render()}
+}
+async function createAccount(username,name,password,role){
+  const u=String(username||'').trim().toLowerCase();
+  const nm=String(name||'').trim();
+  const pw=String(password||'');
+  if(!/^[a-z0-9._-]{3,20}$/.test(u)){toast('اسم المستخدم: حروف إنجليزي وأرقام من ٣ لـ ٢٠');return}
+  if(nm.length<2){toast('اكتب اسم الموظف');return}
+  if(pw.length<6){toast('كلمة المرور ٦ حروف على الأقل');return}
+  const email=u+'@nrc-staff.app';
+  let secApp=null;
+  try{
+    secApp=MOD.app.initializeApp(CFG,'acct-'+Date.now());
+    const secAuth=MOD.auth.getAuth(secApp);
+    const cred=await MOD.auth.createUserWithEmailAndPassword(secAuth,email,pw);
+    const nu=cred.user.uid;
+    try{await MOD.auth.signOut(secAuth)}catch(e){}
+    await api.setDoc(api.doc(DB,'staff',nu),{name:nm,email,username:u,role:role||'employee',active:true,createdAt:api.serverTimestamp()});
+    toast('اتعمل حساب '+u);
+    await loadTeam();render();
+  }catch(e){
+    const c=String((e&&e.code)||'');
+    if(c.includes('email-already-in-use'))toast('اسم المستخدم ده متاخد، اختار تاني');
+    else if(c.includes('permission-denied'))view.err='الحساب اتعمل بس ماقدرناش نحفظ بياناته. جرّب تديله صلاحية من الفريق أو اختار اسم تاني.';
+    else toast(errMsg(e));
+    render();
+  }finally{
+    if(secApp){try{await MOD.app.deleteApp(secApp)}catch(e){}}
+  }
+}
+function custodyCardAdmin(){
+  const list=team.filter(t=>t.active!==false);
+  const open=custodyAll.filter(c=>!c.returned);
+  return `<div class="card"><h2>العهد (${custodyAll.length})</h2>
+    <div class="muted">أي عهدة ليها قيمة بتتسجل تلقائي في خزينة البرنامج الأساسي كحركة خروج.</div>
+    ${custodyAll.slice(0,20).map(c=>`<div class="item"><div class="g">
+      <div class="n">${esc(c.item||'')} — ${esc(c.name||'')}</div>
+      <div class="t">${money(c.amount)} · ${esc(c.date||'')}${c.returned?' · <span class="pill good">اتسلمت '+esc(c.returned)+'</span>':' · <span class="pill warn">مستحقة</span>'}</div></div>
+      ${c.returned?'':`<button class="btn ghost sm" style="flex:0 0 70px" data-ret="${esc(c.id)}">استلام</button>`}</div>`).join('')||'<div class="muted">مفيش عهد مسجلة.</div>'}
+    <h2 style="margin-top:16px">عهدة جديدة (${open.length} مستحقة)</h2>
+    <label>الموظف</label>
+    <select id="cu">${list.map(t=>`<option value="${esc(t.uid)}">${esc(t.name||'')}</option>`).join('')}</select>
+    <label>العهدة</label><input id="ci" placeholder="مثال: عدة شغل / تليفون / عربية">
+    <div class="row"><div><label>الكمية</label><input id="cq" type="number" inputmode="numeric" value="1"></div>
+      <div><label>القيمة (جنيه)</label><input id="ca" type="number" inputmode="decimal" placeholder="0 لو ملهاش قيمة"></div></div>
+    <label>التاريخ</label><input id="cd" type="date" value="${cairoDay()}">
+    <label>ملاحظة</label><input id="cn" placeholder="اختياري">
+    <div style="margin-top:8px"><button class="btn good sm" id="csave">تسجيل العهدة</button></div>
+  </div>`;
+}
+function custodyCardMine(){
+  return `<div class="card"><h2>عهدي (${myCustody.length})</h2>
+    ${myCustody.slice(0,20).map(c=>`<div class="item"><div class="g"><div class="n">${esc(c.item||'')}</div>
+      <div class="t">${money(c.amount)} · ${esc(c.date||'')}${c.returned?' · <span class="pill good">اتسلمت '+esc(c.returned)+'</span>':' · <span class="pill warn">مستحقة</span>'}</div></div></div>`).join('')||'<div class="muted">مفيش عهد عليك.</div>'}
+  </div>`;
+}
 async function saveSalary(uid,base){
   const t=team.find(x=>x.uid===uid)||{};
   try{
@@ -343,6 +442,7 @@ async function sendChat(txt){
 /* ================= عمليات ================= */
 async function doLogin(email,pw){
   if(view.busy)return;
+  if(email&&email.indexOf('@')<0)email=email.toLowerCase()+'@nrc-staff.app';
   view.busy=true;render();
   try{await api.signIn(A,email,pw)}
   catch(e){view.busy=false;view.err=errMsg(e);render();return}
@@ -468,7 +568,7 @@ function navItems(){
   const items=[['home','الحضور','◉']];
   if(admin)items.push(['day','اليوم','▦'],['team','الفريق','☷']);
   else items.push(['history','سجلي','☰']);
-  items.push(['chat','الشات','✉'],['pay','المرتب','﷼'],['account','حسابي','☺']);
+  items.push(['chat','الشات','✉'],['pay','المرتب','£'],['account','حسابي','☺']);
   return items;
 }
 function shell(title,sub,body){
@@ -533,7 +633,15 @@ function dayBody(){
   </div>`;
 }
 function teamBody(){
-  return `<div class="card"><h2>طلبات مستنية الموافقة (${pending.length})</h2>
+  return `<div class="card"><h2>إضافة موظف بكلمة مرور</h2>
+    <div class="muted">تعمل حساب للموظف من هنا وتديله اسم المستخدم وكلمة المرور، ويدخل بيهم على طول من غير كود شركة.</div>
+    <label>اسم المستخدم (حروف إنجليزي)</label><input id="nu" placeholder="مثال: mohamed" autocapitalize="none" autocorrect="off">
+    <label>الاسم اللي يظهر</label><input id="nn" placeholder="مثال: محمد علي">
+    <label>كلمة المرور</label><input id="np" placeholder="٦ حروف على الأقل">
+    <label>الدور</label><select id="nr"><option value="employee">موظف</option><option value="payroll">مسؤول المرتبات</option><option value="admin">مسؤول</option></select>
+    <div style="margin-top:10px"><button class="btn good sm" id="ncreate">إنشاء الحساب</button></div>
+  </div>
+  <div class="card"><h2>طلبات مستنية الموافقة (${pending.length})</h2>
   ${pending.map(p=>`<div class="item"><div class="g"><div class="n">${esc(p.name||'')}</div>
     <div class="t">${esc(p.email||'')}</div></div>
     <button class="btn good sm" style="flex:0 0 84px" data-approve="${esc(p.uid)}">موافقة</button></div>`).join('')||'<div class="muted">مفيش طلبات.</div>'}
@@ -586,7 +694,7 @@ function payMineBody(){
   <div class="card"><h2>شهور مسجلة (${myMonths.length})</h2>
     ${myMonths.slice(0,12).map(m=>`<div class="item"><div class="g"><div class="n">${esc(ymLabel(m.ym||m.id))}</div><div class="t">أساسي ${money(m.base)} · سلف ${money(m.adv)} · خصم ${money(m.ded)} · إضافي ${money(m.bonus)}</div></div><b>${money(m.net)}</b></div>`).join('')||'<div class="muted">مفيش شهور مسجلة لسه.</div>'}
   </div>
-  <div class="muted center">المرتب والسلف بيكتبهم مسؤول المرتبات بس، ومحدش غيرك بيشوف بياناتك.</div>`;
+  <div class="muted center">المرتب والسلف بيكتبهم مسؤول المرتبات بس، ومحدش غيرك بيشوف بياناتك.</div>${custodyCardMine()}`;
 }
 function payManagerBody(){
   const list=team.filter(t=>t.active!==false);
@@ -596,7 +704,7 @@ function payManagerBody(){
       <div class="n">${esc(t.name||'')}</div>
       <div class="t">${p.base!=null?'أساسي '+money(p.base):'لسه مفيش مرتب'} · ${esc(ROLE_AR[t.role]||t.role||'')}</div></div>
       <span class="pill">تعديل</span></div>`}).join('')||'<div class="muted">مفيش موظفين معتمدين لسه.</div>'}
-  </div>`;
+  </div>${custodyCardAdmin()}`;
 }
 function paySheet(){
   const s=view.paysheet;if(!s)return '';
@@ -747,8 +855,8 @@ function wire(){
     if(view.tab==='day'){await loadTeam();await loadDay(daySel||cairoDay())}
     if(view.tab==='chat'){openChat();view.chatAuto=true}
     if(view.tab==='pay'){
-      if(me&&(me.role==='payroll'||me.role==='admin')){await loadTeam();await loadPayAll()}
-      else{await loadMyPay()}
+      if(me&&(me.role==='payroll'||me.role==='admin')){await loadTeam();await loadPayAll();await loadCustody()}
+      else{await loadMyPay();await loadMyCustody()}
     }
     render();
   }));
@@ -756,6 +864,9 @@ function wire(){
   on('#cmsg','input',e=>{view.chatDraft=e.target.value});
   on('#cmsg','keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){sendChat(e.target.value)}});
   on('#pclose','click',()=>{view.paysheet=null;payMonths=[];payAdv=[];render()});
+  on('#csave','click',()=>addCustody($('#cu')?$('#cu').value:'',$('#ci')?$('#ci').value:'',$('#cq')?$('#cq').value:'',$('#ca')?$('#ca').value:'',$('#cn')?$('#cn').value:'',$('#cd')?$('#cd').value:''));
+  on('#ncreate','click',()=>createAccount($('#nu')?$('#nu').value:'',$('#nn')?$('#nn').value:'',$('#np')?$('#np').value:'',$('#nr')?$('#nr').value:'employee'));
+  document.querySelectorAll('[data-ret]').forEach(b=>b.addEventListener('click',()=>markReturned(b.dataset.ret)));
   on('#psavebase','click',()=>{if(view.paysheet)saveSalary(view.paysheet.uid,$('#pbase').value)});
   on('#asave','click',()=>{if(view.paysheet)addAdvance(view.paysheet.uid,$('#aamt').value,$('#aday').value,$('#anote').value)});
   on('#msave','click',()=>{if(view.paysheet)saveMonth(view.paysheet.uid,$('#mym').value,$('#mbase').value,$('#madv').value,$('#mded').value,$('#mbonus').value,$('#mnote').value)});
