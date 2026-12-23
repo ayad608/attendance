@@ -470,7 +470,7 @@ async function doSignup(name,email,pw,code){
       }catch(e2){
         if(created&&A.currentUser){try{await api.signOut(A)}catch(e3){}}
         view.busy=false;
-        view.err='مقدرناش نسجلك. يا إما الكود مش صح، يا إما البرنامج لسه مش متفعّل على السيرفر. راجع المسؤول.';
+        view.err='مقدرناش نسجلك. يا إما الكود مكتوب غلط، يا إما نص القواعد لسه مش متلصق في فايربيز. لو انت المسؤول: اتأكد إنك لصقت النص ودوست Publish، وإن الكود مكتوب زي ما هو بالظبط.';
         render();return;
       }
     }
