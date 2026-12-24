@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>حضور وانصراف</title>
+<title>مرتبات وعهد</title>
 <meta name="theme-color" content="#0a6c8b">
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icon-192.png">
@@ -980,7 +980,7 @@ function authBody(){
     <div class="muted" style="margin-top:8px">كلّم المسؤول.</div>
     <div style="margin-top:16px"><button class="btn ghost" id="out">تسجيل خروج</button></div></div>`;
   }
-  return `<div class="card center"><div class="big" style="font-size:20px">حضور وانصراف</div>
+  return `<div class="card center"><div class="big" style="font-size:20px">مرتبات وعهد</div>
     <div class="muted">جاري التحميل…</div></div>`;
 }
 function render(){
@@ -994,9 +994,9 @@ function render(){
     else if(view.tab==='chat')body=chatBody();
     else if(view.tab==='pay')body=payBody();
     else body=accountBody();
-    app.innerHTML=shell('حضور وانصراف',me?(ROLE_AR[me.role]||''):'',body);
+    app.innerHTML=shell('مرتبات وعهد',me?(ROLE_AR[me.role]||''):'',body);
   }else{
-    app.innerHTML=`<div class="bar"><h1>حضور وانصراف</h1><span class="sub">${me?esc(ROLE_AR[me.role]||''):''}</span></div>
+    app.innerHTML=`<div class="bar"><h1>مرتبات وعهد</h1><span class="sub">${me?esc(ROLE_AR[me.role]||''):''}</span></div>
       ${view.err?`<div class="err">${esc(view.err)}</div>`:''}${authBody()}`;
   }
   if(view.edit)app.insertAdjacentHTML('beforeend',editSheet());
