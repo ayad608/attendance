@@ -872,17 +872,22 @@ function authBody(){
   if(view.name==='login'){
     return `<div class="card">
       <h2>تسجيل الدخول</h2>
-      <label>البريد الإلكتروني</label><input id="em" type="email" autocomplete="username" inputmode="email">
-      <label>كلمة المرور</label><input id="pw" type="password" autocomplete="current-password">
+      <div class="muted">لو المسؤول عملك حساب، اكتب اسم المستخدم اللي ادّاهولك والباسورد.</div>
+      <label>اسم المستخدم أو البريد</label><input id="em" type="text" autocomplete="username" inputmode="text" autocapitalize="none" autocorrect="off" spellcheck="false">
+      <label>كلمة المرور</label>
+      <div class="row" style="align-items:center">
+        <input id="pw" type="password" autocomplete="current-password">
+        <button class="btn ghost sm" style="flex:0 0 74px" id="showpw" type="button">إظهار</button>
+      </div>
       <div style="margin-top:14px"><button class="btn" id="login" ${view.busy?'disabled':''}>دخول</button></div>
-      <div style="margin-top:10px"><button class="btn ghost" id="tosignup">أول مرة؟ سجّل بكود الشركة</button></div>
+      <div style="margin-top:10px"><button class="btn ghost" id="tosignup">معايا كود الشركة</button></div>
       <div class="center" style="margin-top:10px"><a href="#" id="forgot" class="muted">نسيت كلمة المرور</a></div>
     </div>`;
   }
   if(view.name==='signup'){
     return `<div class="card">
       <h2>تسجيل جديد</h2>
-      <div class="muted">اكتب كود الشركة اللي خدته من المسؤول، وطلبك هيقف لحد ما يوافق.</div>
+      <div class="muted">ده لو انت اللي بتسجل نفسك بكود الشركة. لو المسؤول عملك حساب، ارجع وادخل باسم المستخدم والباسورد.</div>
       <label>الاسم زي ما تحب يظهر</label><input id="nm" autocomplete="name">
       ${A&&A.currentUser?'':`<label>البريد الإلكتروني</label><input id="em" type="email" autocomplete="username" inputmode="email">
       <label>كلمة المرور (٦ حروف على الأقل)</label><input id="pw" type="password" autocomplete="new-password">`}
@@ -959,7 +964,12 @@ function wire(){
   on('#tosignup','click',()=>{view.name='signup';view.err='';render()});
   on('#tologin','click',()=>{view.name='login';view.err='';render()});
   on('#signup','click',()=>doSignup($('#nm').value.trim(),$('#em')?$('#em').value.trim():'',$('#pw')?$('#pw').value:'',$('#code').value.trim()));
-  on('#forgot','click',async e=>{e.preventDefault();const em=$('#em')?$('#em').value.trim():'';if(!em)return toast('اكتب بريدك الأول');try{await api.resetMail(A,em);toast('بعتنالك لينك تغيير كلمة المرور على بريدك')}catch(err){toast(errMsg(err))}});
+  on('#forgot','click',async e=>{e.preventDefault();
+    const raw=$('#em')?$('#em').value.trim():'';
+    if(!raw)return toast('اكتب اسم المستخدم الأول');
+    if(raw.indexOf('@')<0){toast('حساب باسم المستخدم ده ملهوش بريد. كلّم المسؤول يغيّرلك كلمة المرور.');return}
+    try{await api.resetMail(A,raw);toast('بعتنالك لينك تغيير كلمة المرور على بريدك')}catch(err){toast(errMsg(err))}});
+  on('#showpw','click',()=>{const el=$('#pw');if(!el)return;const on=el.type==='password';el.type=on?'text':'password';const b=$('#showpw');if(b)b.textContent=on?'إخفاء':'إظهار'});
   on('#out','click',()=>doLogout());
   on('#retry','click',()=>{view.name='boot';view.err='';render();if(A&&A.currentUser)loadAccount(A.currentUser.uid);});
   on('#cin','click',()=>checkIn());
