@@ -32,6 +32,8 @@ public class ChatJobService extends JobService {
                             String myUid = p.getString("uid", "");
                             if (at > seen + 1000 && !last[1].equals(myUid)) {
                                 ChatJobService.notify(ctx, last[2], last[3]);
+                                // remember it, so the same message is not announced again next run
+                                p.edit().putLong("seenAt", at).apply();
                             }
                         }
                     }
