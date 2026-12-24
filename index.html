@@ -807,6 +807,8 @@ function empSheet(){
       <button class="btn ghost sm" id="esaverole">حفظ الدور</button>
       <button class="btn ghost sm" id="eresetdev">فصل الجهاز</button>
     </div>
+    ${removed?'':`<div style="margin-top:8px"><button class="btn ${t.active===false?'good':'ghost'} sm" id="etoggle">${t.active===false?'فتح الحساب':'قفل الحساب مؤقتًا'}</button></div>
+    <div class="muted" style="margin-top:4px">القفل المؤقت بيوقف الدخول، والموظف بيفضل في الفريق وسجلاته زي ما هي.</div>`}
     <div style="margin-top:16px;border-top:1px solid var(--line);padding-top:12px">
       ${removed?`<button class="btn good sm" id="erestore">إرجاع الموظف</button>`:`
         ${view.empConfirm?`<div class="err" style="margin:0 0 8px">هيتم حذف ${esc(t.name||'')} من الفريق. بياناته القديمة (${c?`${c.att} يوم حضور، ${c.pay} مرتب، ${c.adv} سلفة، ${c.cus} عهدة، ${c.rep} تقرير`:'سجلاته'}) هتفضل محفوظة وتظهر في تقارير الأيام القديمة، ومش هيتحذف حساب الدخول بتاعه لكن مش هيقدر يستخدم البرنامج. متأكد؟</div>
@@ -1081,6 +1083,7 @@ function wire(){
   on('#esavetimes','click',()=>{if(view.emp)saveTimes(view.emp.uid,$('#ein').value,$('#eout').value)});
   on('#esaverole','click',()=>{if(view.emp)setRole(view.emp.uid,$('#erole').value)});
   on('#eresetdev','click',()=>{if(view.emp)resetDevice(view.emp.uid)});
+  on('#etoggle','click',()=>{if(view.emp){const t=team.find(x=>x.uid===view.emp.uid)||{};setActive(view.emp.uid,t.active===false)}});
   on('#edel','click',()=>{view.empConfirm=true;render()});
   on('#edelcancel','click',()=>{view.empConfirm=false;render()});
   on('#edel2','click',()=>{if(view.emp)removeEmp(view.emp.uid)});
