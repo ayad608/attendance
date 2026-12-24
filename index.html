@@ -90,7 +90,8 @@ let custodyAll=[], myCustody=[];
 let MOD=null;
 let chatMsgs=[], chatUnsub=null;
 let lastRem='';
-let view={name:'boot',err:'',tab:'home',busy:false,edit:null,paysheet:null,chatDraft:'',chatAuto:false};
+let reportsDay=[], myReports=[], repBusy=false;
+let view={name:'boot',err:'',tab:'home',busy:false,edit:null,paysheet:null,timesheet:null,chatDraft:'',chatAuto:false,seg:'main',outSheet:false,reportDraft:''};
 
 /* ================= أدوات ================= */
 const $=s=>document.querySelector(s);
@@ -520,18 +521,43 @@ async function checkIn(){
     render();
   }
 }
-async function checkOut(){
+function checkOut(){ if(!me||!todayRow)return; view.outSheet=true; render(); }
+async function doCheckOut(report){
   if(!me||!todayRow)return;
   if(!online()){toast('محتاج نت عشان تسجل.');return}
   if(view.busy)return;
-  view.busy=true;render();
+  view.busy=true;view.outSheet=false;render();
+  const txt=String(report||'').trim();
   try{
+    if(txt.length>=3){
+      try{
+        await api.setDoc(api.doc(DB,'reports',me.uid+'_'+cairoDay()),{uid:me.uid,name:me.name||'',day:cairoDay(),text:txt,at:api.serverTimestamp()});
+      }catch(e2){toast('التقرير ماتحفظش، بس الانصراف هيتسجل')}
+    }
     await api.updateDoc(api.doc(DB,'attendance',todayRow.id),{outAt:api.serverTimestamp(),outDeviceId:deviceId()});
     view.busy=false;
     await refreshHome();
+    if(me.uid)await loadMyReports();
     toast('تم تسجيل الانصراف '+fmtTime(todayRow&&todayRow.outAt));
     render();
   }catch(e){view.busy=false;view.err=errMsg(e);render()}
+}
+async function loadMyReports(){
+  myReports=[];
+  if(!me)return;
+  try{
+    const q=api.query(api.collection(DB,'reports'),api.where('uid','==',me.uid),api.limit(120));
+    const s2=await api.getDocs(q);
+    myReports=s2.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(b.day||'').localeCompare(String(a.day||'')));
+  }catch(e){myReports=[]}
+}
+async function loadDayReports(day){
+  reportsDay=[];
+  try{
+    const q=api.query(api.collection(DB,'reports'),api.where('day','==',day),api.limit(200));
+    const s2=await api.getDocs(q);
+    reportsDay=s2.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'ar'));
+  }catch(e){reportsDay=[]}
 }
 async function approve(uid,name,role){
   try{
@@ -617,7 +643,18 @@ function homeBody(){
   </div>`;
 }
 function historyBody(){
-  return `<div class="card"><h2>سجلي (${hist.length})</h2>
+  if(view.seg==='reports'){
+    return `<div class="card">
+      ${seg2({k:'main',t:'سجلي'},{k:'reports',t:'تقاريري'},view.seg,'hist')}
+      <h2>تقاريري (${myReports.length})</h2>
+      ${myReports.map(r=>`<div class="item" style="align-items:flex-start"><div class="g">
+        <div class="n">${esc(dayLabel(r.day))}</div>
+        <div style="white-space:pre-wrap;word-break:break-word">${esc(r.text||'')}</div></div></div>`).join('')||'<div class="muted">مفيش تقارير لسه.</div>'}
+    </div>`;
+  }
+  return `<div class="card">
+    ${seg2({k:'main',t:'سجلي'},{k:'reports',t:'تقاريري'},view.seg,'hist')}
+    <h2>سجلي (${hist.length})</h2>
   ${hist.map(r=>`<div class="item"><div class="g"><div class="n">${esc(dayLabel(r.day))}</div>
     <div class="t">${r.inAt?'حضور '+fmtTime(r.inAt):'مفيش حضور'} · ${r.outAt?'انصراف '+fmtTime(r.outAt):'مفيش انصراف'}
     ${r.editNote?`<br><span class="muted">تعديل: ${esc(r.editNote)}</span>`:''}</div></div>
@@ -625,9 +662,23 @@ function historyBody(){
 }
 function dayBody(){
   const day=daySel||cairoDay();
+  if(view.seg==='reports'){
+    return `<div class="card">
+      ${seg2({k:'main',t:'حضور اليوم'},{k:'reports',t:'تقارير'},view.seg,'day')}
+      <div class="row" style="margin-bottom:6px">
+        <button class="btn ghost sm" id="prevday">اليوم السابق</button>
+        <button class="btn ghost sm" id="nextday">اليوم التالي</button>
+      </div>
+      <div class="center muted" style="margin:8px 0">${esc(dayLabel(day))} · ${reportsDay.length} تقرير</div>
+      ${reportsDay.map(r=>`<div class="item" style="align-items:flex-start"><div class="g">
+        <div class="n">${esc(r.name||'')}</div>
+        <div style="white-space:pre-wrap;word-break:break-word">${esc(r.text||'')}</div></div></div>`).join('')||'<div class="muted">مفيش تقارير في اليوم ده.</div>'}
+    </div>`;
+  }
   const byUid={};dayRows.forEach(r=>byUid[r.uid]=r);
   const list=team.filter(t=>t.active!==false);
   return `<div class="card">
+    ${seg2({k:'main',t:'حضور اليوم'},{k:'reports',t:'تقارير'},view.seg,'day')}
     <div class="row" style="margin-bottom:6px">
       <button class="btn ghost sm" id="prevday">اليوم السابق</button>
       <button class="btn ghost sm" id="nextday">اليوم التالي</button>
@@ -710,6 +761,22 @@ function timesSheet(){
     <label>ميعاد الانصراف</label><input id="tout" type="time" value="${esc(s2.outTime||'')}">
     <div class="muted" style="margin-top:8px">التذكير بيوصل على تليفون الموظف قبل الميعاد بـ ٥ دقايق.</div>
     <div style="margin-top:10px"><button class="btn good sm" id="tsave">حفظ المواعيد</button></div>
+  </div></div>`;
+}
+function seg2(a,b,cur,id){
+  return `<div class="row" style="margin:0 0 10px">
+    <button class="btn ${cur===a.k?'':'ghost'} sm" data-seg="${a.k}">${a.t}</button>
+    <button class="btn ${cur===b.k?'':'ghost'} sm" data-seg="${b.k}">${b.t}</button>
+  </div>`;
+}
+function outSheet(){
+  return `<div class="sheet" id="sheet"><div>
+    <div class="row"><b style="flex:1">تسجيل الانصراف</b><button class="btn ghost sm" style="flex:0 0 70px" id="rclose">إلغاء</button></div>
+    <div class="muted" style="margin-top:6px">اكتب عمل النهاردة قبل ما تسجل الانصراف. لو مفيش، تقدر تسجل بدون تقرير.</div>
+    <label>عمل النهاردة</label>
+    <textarea id="rtext" placeholder="مثال: صيانة ٣ وحدات تكييف في العميل الفلاني">${esc(view.reportDraft||'')}</textarea>
+    <div style="margin-top:12px"><button class="btn good" id="rsave" ${view.busy?'disabled':''}>تسجيل الانصراف</button></div>
+    <div style="margin-top:8px"><button class="btn ghost sm" id="rskip" ${view.busy?'disabled':''}>انصراف بدون تقرير</button></div>
   </div></div>`;
 }
 function payBody(){
@@ -862,6 +929,7 @@ function render(){
   if(view.edit)app.insertAdjacentHTML('beforeend',editSheet());
   if(view.paysheet)app.insertAdjacentHTML('beforeend',paySheet());
   if(view.timesheet)app.insertAdjacentHTML('beforeend',timesSheet());
+  if(view.outSheet)app.insertAdjacentHTML('beforeend',outSheet());
   wire();
   if(view.name==='app'&&view.tab==='chat'&&view.chatAuto){view.chatAuto=false;try{window.scrollTo(0,document.body.scrollHeight)}catch(e){}}
   if(view.name==='app')syncReminders();
@@ -892,8 +960,18 @@ function wire(){
   on('#retry','click',()=>{view.name='boot';view.err='';render();if(A&&A.currentUser)loadAccount(A.currentUser.uid);});
   on('#cin','click',()=>checkIn());
   on('#cout','click',()=>checkOut());
-  on('#prevday','click',async()=>{const d=new Date(daySel+'T12:00:00Z');d.setUTCDate(d.getUTCDate()-1);await loadDay(cairoDay(d));render()});
-  on('#nextday','click',async()=>{const d=new Date(daySel+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+1);await loadDay(cairoDay(d));render()});
+  on('#rsave','click',()=>doCheckOut($('#rtext')?$('#rtext').value:''));
+  on('#rskip','click',()=>doCheckOut(''));
+  on('#rclose','click',()=>{view.outSheet=false;render()});
+  on('#rtext','input',e=>{view.reportDraft=e.target.value});
+  document.querySelectorAll('[data-seg]').forEach(b=>b.addEventListener('click',async()=>{
+    view.seg=b.dataset.seg;
+    if(view.tab==='day')await loadDayReports(daySel||cairoDay());
+    if(view.tab==='history')await loadMyReports();
+    render();
+  }));
+  on('#prevday','click',async()=>{const d=new Date(daySel+'T12:00:00Z');d.setUTCDate(d.getUTCDate()-1);const day2=cairoDay(d);await loadDay(day2);await loadDayReports(day2);render()});
+  on('#nextday','click',async()=>{const d=new Date(daySel+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+1);const day2=cairoDay(d);await loadDay(day2);await loadDayReports(day2);render()});
   on('#esave','click',()=>{view.edit.in=$('#ein').value;view.edit.out=$('#eout').value;view.edit.note=$('#enote').value;saveEdit()});
   on('#ecancel','click',()=>{view.edit=null;render()});
   document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',async()=>{
@@ -901,7 +979,8 @@ function wire(){
     if(view.tab==='home')await refreshHome();
     if(view.tab==='history')await loadHistory();
     if(view.tab==='team')await loadTeam();
-    if(view.tab==='day'){await loadTeam();await loadDay(daySel||cairoDay())}
+    if(view.tab==='day'){view.seg='main';await loadTeam();await loadDay(daySel||cairoDay());await loadDayReports(daySel||cairoDay())}
+    if(view.tab==='history'){view.seg='main';await loadMyReports()}
     if(view.tab==='chat'){openChat();view.chatAuto=true}
     if(view.tab==='pay'){
       if(me&&(me.role==='payroll'||me.role==='admin')){await loadTeam();await loadPayAll();await loadCustody()}
