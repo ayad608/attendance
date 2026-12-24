@@ -91,6 +91,7 @@ let MOD=null;
 let chatMsgs=[], chatUnsub=null;
 let lastRem='';
 let reportsDay=[], myReports=[], repBusy=false;
+let empCounts=null;
 let view={name:'boot',err:'',tab:'home',busy:false,edit:null,paysheet:null,timesheet:null,chatDraft:'',chatAuto:false,seg:'main',outSheet:false,reportDraft:''};
 
 /* ================= أدوات ================= */
@@ -366,7 +367,9 @@ async function createAccount(username,name,password,role){
   }
 }
 function custodyCardAdmin(){
-  const list=team.filter(t=>t.active!==false);
+  const inTeam=new Set(team.map(t=>t.uid));
+  const list=team.filter(t=>t.active!==false&&t.removed!==true)
+    .concat(dayRows.filter(r=>!inTeam.has(r.uid)).map(r=>({uid:r.uid,name:r.name||'',ghost:true})));
   const open=custodyAll.filter(c=>!c.returned);
   return `<div class="card"><h2>العهد (${custodyAll.length})</h2>
     <div class="muted">أي عهدة ليها قيمة بتتسجل تلقائي في خزينة البرنامج الأساسي كحركة خروج.</div>
@@ -713,18 +716,19 @@ function teamBody(){
     <div class="t">${esc(p.email||'')}</div></div>
     <button class="btn good sm" style="flex:0 0 84px" data-approve="${esc(p.uid)}">موافقة</button></div>`).join('')||'<div class="muted">مفيش طلبات.</div>'}
   </div>
-  <div class="card"><h2>الفريق (${team.length})</h2>
-  ${team.map(t=>`<div class="item" style="flex-wrap:wrap">
-    <div style="flex:1 0 100%"><div class="n">${esc(t.name||'')} ${t.active===false?'<span class="pill bad">موقوف</span>':''}</div>
-    <div class="t">${esc(ROLE_AR[t.role]||t.role||'')}${t.deviceId?' · مربوط بجهاز':''}${t.inTime?' · حضور '+esc(t.inTime):''}${t.outTime?' · انصراف '+esc(t.outTime):''}</div></div>
-    <button class="btn ghost sm" style="flex:1 0 60px" data-times="${esc(t.uid)}">مواعيد</button>
-    <select data-role="${esc(t.uid)}" style="flex:1 0 110px;padding:7px">
-      ${['employee','payroll','admin'].map(r=>`<option value="${r}" ${t.role===r?'selected':''}>${ROLE_AR[r]}</option>`).join('')}
-    </select>
-    <button class="btn ghost sm" style="flex:0 0 60px" data-reset="${esc(t.uid)}">جهاز</button>
-    <button class="btn ${t.active===false?'good':'danger'} sm" style="flex:0 0 60px" data-active="${esc(t.uid)}" data-on="${t.active===false?'1':'0'}">${t.active===false?'فتح':'قفل'}</button>
+  <div class="card"><h2>الفريق (${team.filter(t=>t.removed!==true).length})</h2>
+  ${team.filter(t=>t.removed!==true).map(t=>`<div class="item">
+    <div class="g"><div class="n">${esc(t.name||'')} ${t.active===false?'<span class="pill bad">موقوف</span>':''}</div>
+    <div class="t">${esc(ROLE_AR[t.role]||t.role||'')}${t.username?' · '+esc(t.username):''}${t.inTime?' · حضور '+esc(t.inTime):''}${t.outTime?' · انصراف '+esc(t.outTime):''}</div></div>
+    <button class="btn ghost sm" style="flex:0 0 74px" data-emp="${esc(t.uid)}">إدارة</button>
   </div>`).join('')||'<div class="muted">مفيش فريق لسه.</div>'}
-  </div>`;
+  </div>
+  ${team.filter(t=>t.removed===true).length?`<div class="card"><h2>موظفين محذوفين (${team.filter(t=>t.removed===true).length})</h2>
+    <div class="muted">سجلاتهم القديمة لسه محفوظة، ويقدروا يرجعوا في أي وقت.</div>
+    ${team.filter(t=>t.removed===true).map(t=>`<div class="item"><div class="g"><div class="n">${esc(t.name||'')}</div>
+      <div class="t">${esc(ROLE_AR[t.role]||t.role||'')}${t.username?' · '+esc(t.username):''}</div></div>
+      <button class="btn ghost sm" style="flex:0 0 84px" data-emp="${esc(t.uid)}">فتح</button></div>`).join('')}
+  </div>`:''}`;
 }
 function accountBody(){
   return `<div class="card center">
@@ -782,6 +786,64 @@ function outSheet(){
     <div style="margin-top:12px"><button class="btn good" id="rsave" ${view.busy?'disabled':''}>تسجيل الانصراف</button></div>
     <div style="margin-top:8px"><button class="btn ghost sm" id="rskip" ${view.busy?'disabled':''}>انصراف بدون تقرير</button></div>
   </div></div>`;
+}
+function empSheet(){
+  const e=view.emp;if(!e)return '';
+  const t=team.find(x=>x.uid===e.uid)||{};
+  const removed=t.removed===true;
+  const c=empCounts;
+  return `<div class="sheet" id="sheet"><div>
+    <div class="row"><b style="flex:1">${esc(t.name||'')}</b><button class="btn ghost sm" style="flex:0 0 70px" id="eclose">إغلاق</button></div>
+    <div class="muted">${esc(ROLE_AR[t.role]||t.role||'')}${t.username?' · '+esc(t.username):''}${t.deviceId?' · مربوط بجهاز':''}${removed?' · <span class="pill bad">محذوف</span>':''}</div>
+    <label>الاسم</label><input id="ename" value="${esc(t.name||'')}">
+    <div class="muted" style="margin-top:4px">الاسم الجديد بيظهر من هنا ورايح. الأيام والمرتبات والعهد والتقارير القديمة بتفضل بالاسم اللي اتكتبت بيه وقتها.</div>
+    <div style="margin-top:8px"><button class="btn sm" id="esavename">حفظ الاسم</button></div>
+    <label style="margin-top:14px">ميعاد الحضور</label><input id="ein" type="time" value="${esc(t.inTime||'')}">
+    <label>ميعاد الانصراف</label><input id="eout" type="time" value="${esc(t.outTime||'')}">
+    <div style="margin-top:8px"><button class="btn ghost sm" id="esavetimes">حفظ المواعيد</button></div>
+    <label style="margin-top:14px">الدور</label>
+    <select id="erole">${['employee','payroll','admin'].map(r=>`<option value="${r}" ${t.role===r?'selected':''}>${ROLE_AR[r]}</option>`).join('')}</select>
+    <div class="row" style="margin-top:8px">
+      <button class="btn ghost sm" id="esaverole">حفظ الدور</button>
+      <button class="btn ghost sm" id="eresetdev">فصل الجهاز</button>
+    </div>
+    <div style="margin-top:16px;border-top:1px solid var(--line);padding-top:12px">
+      ${removed?`<button class="btn good sm" id="erestore">إرجاع الموظف</button>`:`
+        ${view.empConfirm?`<div class="err" style="margin:0 0 8px">هيتم حذف ${esc(t.name||'')} من الفريق. بياناته القديمة (${c?`${c.att} يوم حضور، ${c.pay} مرتب، ${c.adv} سلفة، ${c.cus} عهدة، ${c.rep} تقرير`:'سجلاته'}) هتفضل محفوظة وتظهر في تقارير الأيام القديمة، ومش هيتحذف حساب الدخول بتاعه لكن مش هيقدر يستخدم البرنامج. متأكد؟</div>
+        <div class="row"><button class="btn danger sm" id="edel2">تأكيد الحذف</button><button class="btn ghost sm" id="edelcancel">إلغاء</button></div>`
+        :`<button class="btn danger sm" id="edel">حذف الموظف</button>`}
+      `}
+    </div>
+  </div></div>`;
+}
+async function countEmp(uid){
+  empCounts=null;
+  const one=async(path,field)=>{
+    try{const s2=await api.getDocs(api.query(api.collection(DB,path),api.where(field,'==',uid),api.limit(500)));return s2.size}
+    catch(e){return 0}
+  };
+  empCounts={att:await one('attendance','uid'),pay:0,adv:await one('advances','uid'),cus:await one('custody','uid'),rep:await one('reports','uid')};
+  try{const d=await api.getDoc(api.doc(DB,'payroll',uid));empCounts.pay=d.exists()?1:0}catch(e){}
+}
+async function saveEmpName(uid,name){
+  const n=String(name||'').trim();
+  if(n.length<2){toast('اكتب الاسم');return}
+  try{await api.updateDoc(api.doc(DB,'staff',uid),{name:n});toast('اتحفظ الاسم');await loadTeam();render()}
+  catch(e){view.err=errMsg(e);render()}
+}
+async function removeEmp(uid){
+  try{
+    await api.updateDoc(api.doc(DB,'staff',uid),{active:false,removed:true,removedAt:api.serverTimestamp(),removedBy:me.uid});
+    toast('الموظف اتحذف من الفريق');view.emp=null;view.empConfirm=false;
+    await loadTeam();render();
+  }catch(e){view.err=errMsg(e);render()}
+}
+async function restoreEmp(uid){
+  try{
+    await api.updateDoc(api.doc(DB,'staff',uid),{active:true,removed:false});
+    toast('الموظف رجع للفريق');view.emp=null;
+    await loadTeam();render();
+  }catch(e){view.err=errMsg(e);render()}
 }
 function payBody(){
   const mgr=me&&(me.role==='payroll'||me.role==='admin');
@@ -939,6 +1001,7 @@ function render(){
   if(view.paysheet)app.insertAdjacentHTML('beforeend',paySheet());
   if(view.timesheet)app.insertAdjacentHTML('beforeend',timesSheet());
   if(view.outSheet)app.insertAdjacentHTML('beforeend',outSheet());
+  if(view.emp)app.insertAdjacentHTML('beforeend',empSheet());
   wire();
   if(view.name==='app'&&view.tab==='chat'&&view.chatAuto){view.chatAuto=false;try{window.scrollTo(0,document.body.scrollHeight)}catch(e){}}
   if(view.name==='app')syncReminders();
@@ -1009,11 +1072,19 @@ function wire(){
   on('#csave','click',()=>addCustody($('#cu')?$('#cu').value:'',$('#ci')?$('#ci').value:'',$('#cq')?$('#cq').value:'',$('#ca')?$('#ca').value:'',$('#cn')?$('#cn').value:'',$('#cd')?$('#cd').value:''));
   on('#ncreate','click',()=>createAccount($('#nu')?$('#nu').value:'',$('#nn')?$('#nn').value:'',$('#np')?$('#np').value:'',$('#nr')?$('#nr').value:'employee'));
   document.querySelectorAll('[data-ret]').forEach(b=>b.addEventListener('click',()=>markReturned(b.dataset.ret)));
-  document.querySelectorAll('[data-times]').forEach(b=>b.addEventListener('click',()=>{
-    const uid=b.dataset.times;const t=team.find(x=>x.uid===uid)||{};
-    view.timesheet={uid,name:t.name||'',inTime:t.inTime||'',outTime:t.outTime||''};
-    render();
+  document.querySelectorAll('[data-emp]').forEach(b=>b.addEventListener('click',async()=>{
+    view.emp={uid:b.dataset.emp};view.empConfirm=false;empCounts=null;render();
+    await countEmp(b.dataset.emp);render();
   }));
+  on('#eclose','click',()=>{view.emp=null;view.empConfirm=false;empCounts=null;render()});
+  on('#esavename','click',()=>{if(view.emp)saveEmpName(view.emp.uid,$('#ename').value)});
+  on('#esavetimes','click',()=>{if(view.emp)saveTimes(view.emp.uid,$('#ein').value,$('#eout').value)});
+  on('#esaverole','click',()=>{if(view.emp)setRole(view.emp.uid,$('#erole').value)});
+  on('#eresetdev','click',()=>{if(view.emp)resetDevice(view.emp.uid)});
+  on('#edel','click',()=>{view.empConfirm=true;render()});
+  on('#edelcancel','click',()=>{view.empConfirm=false;render()});
+  on('#edel2','click',()=>{if(view.emp)removeEmp(view.emp.uid)});
+  on('#erestore','click',()=>{if(view.emp)restoreEmp(view.emp.uid)});
   on('#tclose','click',()=>{view.timesheet=null;render()});
   on('#tsave','click',()=>{if(view.timesheet)saveTimes(view.timesheet.uid,$('#tin').value,$('#tout').value)});
   on('#nallow','click',()=>{try{window.NRC.requestNotif()}catch(e){}setTimeout(()=>render(),1500)});
