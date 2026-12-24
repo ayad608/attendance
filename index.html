@@ -89,6 +89,7 @@ let payAll={}, myPay=null, myAdv=[], myMonths=[], payMonths=[], payAdv=[];
 let custodyAll=[], myCustody=[];
 let MOD=null;
 let chatMsgs=[], chatUnsub=null;
+let lastRem='';
 let view={name:'boot',err:'',tab:'home',busy:false,edit:null,paysheet:null,chatDraft:'',chatAuto:false};
 
 /* ================= أدوات ================= */
@@ -323,6 +324,16 @@ async function markReturned(id){
     await api.updateDoc(api.doc(DB,'custody',id),{returned:cairoDay()});
     toast('اتسجل الاستلام');
     await loadCustody();render();
+  }catch(e){view.err=errMsg(e);render()}
+}
+async function saveTimes(uid,inTime,outTime){
+  try{
+    await api.updateDoc(api.doc(DB,'staff',uid),{inTime:hhmm(inTime),outTime:hhmm(outTime)});
+    toast('اتحفظت المواعيد');
+    view.timesheet=null;
+    await loadTeam();
+    if(uid===me.uid){await loadAccount(me.uid)}
+    render();
   }catch(e){view.err=errMsg(e);render()}
 }
 async function createAccount(username,name,password,role){
@@ -591,7 +602,8 @@ function homeBody(){
   if(state==='none')btn=`<button class="btn good" id="cin" ${view.busy?'disabled':''}>تسجيل حضور</button>`;
   if(state==='in')btn=`<button class="btn warn" id="cout" ${view.busy?'disabled':''}>تسجيل انصراف</button>`;
   if(state==='done')btn=`<button class="btn ghost" disabled>تم تسجيل اليوم</button>`;
-  return `<div class="card center">
+  return `${notifCard()}${me&&(me.inTime||me.outTime)?`<div class="card center"><div class="muted">مواعيدك</div><div class="muted" style="margin-top:4px">حضور ${me.inTime?esc(me.inTime):'—'} · انصراف ${me.outTime?esc(me.outTime):'—'}</div></div>`:''}
+  <div class="card center">
     <div class="muted">${esc(dayLabel(day))}</div>
     <div class="big" style="margin:6px 0">${state==='none'?'—':(state==='in'?inT:outT)}</div>
     <span class="pill ${pill}">${esc(status)}</span>
@@ -647,13 +659,15 @@ function teamBody(){
     <button class="btn good sm" style="flex:0 0 84px" data-approve="${esc(p.uid)}">موافقة</button></div>`).join('')||'<div class="muted">مفيش طلبات.</div>'}
   </div>
   <div class="card"><h2>الفريق (${team.length})</h2>
-  ${team.map(t=>`<div class="item"><div class="g"><div class="n">${esc(t.name||'')} ${t.active===false?'<span class="pill bad">موقوف</span>':''}</div>
-    <div class="t">${esc(ROLE_AR[t.role]||t.role||'')}${t.deviceId?' · مربوط بجهاز':''}</div></div>
-    <select data-role="${esc(t.uid)}" style="flex:0 0 120px;padding:7px">
+  ${team.map(t=>`<div class="item" style="flex-wrap:wrap">
+    <div style="flex:1 0 100%"><div class="n">${esc(t.name||'')} ${t.active===false?'<span class="pill bad">موقوف</span>':''}</div>
+    <div class="t">${esc(ROLE_AR[t.role]||t.role||'')}${t.deviceId?' · مربوط بجهاز':''}${t.inTime?' · حضور '+esc(t.inTime):''}${t.outTime?' · انصراف '+esc(t.outTime):''}</div></div>
+    <button class="btn ghost sm" style="flex:1 0 60px" data-times="${esc(t.uid)}">مواعيد</button>
+    <select data-role="${esc(t.uid)}" style="flex:1 0 110px;padding:7px">
       ${['employee','payroll','admin'].map(r=>`<option value="${r}" ${t.role===r?'selected':''}>${ROLE_AR[r]}</option>`).join('')}
     </select>
-    <button class="btn ghost sm" style="flex:0 0 64px" data-reset="${esc(t.uid)}">جهاز</button>
-    <button class="btn ${t.active===false?'good':'danger'} sm" style="flex:0 0 64px" data-active="${esc(t.uid)}" data-on="${t.active===false?'1':'0'}">${t.active===false?'فتح':'قفل'}</button>
+    <button class="btn ghost sm" style="flex:0 0 60px" data-reset="${esc(t.uid)}">جهاز</button>
+    <button class="btn ${t.active===false?'good':'danger'} sm" style="flex:0 0 60px" data-active="${esc(t.uid)}" data-on="${t.active===false?'1':'0'}">${t.active===false?'فتح':'قفل'}</button>
   </div>`).join('')||'<div class="muted">مفيش فريق لسه.</div>'}
   </div>`;
 }
@@ -664,6 +678,39 @@ function accountBody(){
     <div class="muted" style="margin-top:6px">${me.deviceId?'مربوط بجهاز':'لسه مش مربوط بجهاز'}</div>
   </div>
   <button class="btn ghost" id="out">تسجيل خروج</button>`;
+}
+function hhmm(t){return /^\d{2}:\d{2}$/.test(String(t||''))?t:''}
+function syncReminders(){
+  try{
+    if(!me||!window.NRC||!window.NRC.setReminders)return;
+    const payload=JSON.stringify({name:me.name||'',inTime:me.inTime||'',outTime:me.outTime||'',
+      inDone:!!(todayRow&&todayRow.inAt),outDone:!!(todayRow&&todayRow.outAt),day:cairoDay()});
+    if(payload===lastRem)return;
+    lastRem=payload;
+    window.NRC.setReminders(payload);
+  }catch(e){}
+}
+function notifCard(){
+  if(!window.NRC||!window.NRC.notifStatus)return '';
+  let st='';
+  try{st=window.NRC.notifStatus()}catch(e){return ''}
+  if(st==='granted')return '';
+  if(st==='ask')return `<div class="card"><h2>تشغيل الإشعارات</h2>
+    <div class="muted">عشان يوصلك تذكير بميعاد حضورك وانصرافك، لازم تسمح للإشعارات.</div>
+    <div style="margin-top:10px"><button class="btn good sm" id="nallow">اسمح بالإشعارات</button></div></div>`;
+  return `<div class="card"><h2>الإشعارات مقفولة</h2>
+    <div class="muted">مش هيوصلك تذكير بمواعيدك. افتح إعدادات التطبيق واسمح بالإشعارات.</div>
+    <div style="margin-top:10px"><button class="btn sm" id="nsettings">فتح الإعدادات</button></div></div>`;
+}
+function timesSheet(){
+  const s2=view.timesheet;if(!s2)return '';
+  return `<div class="sheet" id="sheet"><div>
+    <div class="row"><b style="flex:1">مواعيد ${esc(s2.name||'')}</b><button class="btn ghost sm" style="flex:0 0 70px" id="tclose">إغلاق</button></div>
+    <label>ميعاد الحضور</label><input id="tin" type="time" value="${esc(s2.inTime||'')}">
+    <label>ميعاد الانصراف</label><input id="tout" type="time" value="${esc(s2.outTime||'')}">
+    <div class="muted" style="margin-top:8px">التذكير بيوصل على تليفون الموظف قبل الميعاد بـ ٥ دقايق.</div>
+    <div style="margin-top:10px"><button class="btn good sm" id="tsave">حفظ المواعيد</button></div>
+  </div></div>`;
 }
 function payBody(){
   const mgr=me&&(me.role==='payroll'||me.role==='admin');
@@ -814,8 +861,10 @@ function render(){
   }
   if(view.edit)app.insertAdjacentHTML('beforeend',editSheet());
   if(view.paysheet)app.insertAdjacentHTML('beforeend',paySheet());
+  if(view.timesheet)app.insertAdjacentHTML('beforeend',timesSheet());
   wire();
   if(view.name==='app'&&view.tab==='chat'&&view.chatAuto){view.chatAuto=false;try{window.scrollTo(0,document.body.scrollHeight)}catch(e){}}
+  if(view.name==='app')syncReminders();
 }
 function editSheet(){
   const e=view.edit;
@@ -867,6 +916,15 @@ function wire(){
   on('#csave','click',()=>addCustody($('#cu')?$('#cu').value:'',$('#ci')?$('#ci').value:'',$('#cq')?$('#cq').value:'',$('#ca')?$('#ca').value:'',$('#cn')?$('#cn').value:'',$('#cd')?$('#cd').value:''));
   on('#ncreate','click',()=>createAccount($('#nu')?$('#nu').value:'',$('#nn')?$('#nn').value:'',$('#np')?$('#np').value:'',$('#nr')?$('#nr').value:'employee'));
   document.querySelectorAll('[data-ret]').forEach(b=>b.addEventListener('click',()=>markReturned(b.dataset.ret)));
+  document.querySelectorAll('[data-times]').forEach(b=>b.addEventListener('click',()=>{
+    const uid=b.dataset.times;const t=team.find(x=>x.uid===uid)||{};
+    view.timesheet={uid,name:t.name||'',inTime:t.inTime||'',outTime:t.outTime||''};
+    render();
+  }));
+  on('#tclose','click',()=>{view.timesheet=null;render()});
+  on('#tsave','click',()=>{if(view.timesheet)saveTimes(view.timesheet.uid,$('#tin').value,$('#tout').value)});
+  on('#nallow','click',()=>{try{window.NRC.requestNotif()}catch(e){}setTimeout(()=>render(),1500)});
+  on('#nsettings','click',()=>{try{window.NRC.openNotifSettings()}catch(e){}});
   on('#psavebase','click',()=>{if(view.paysheet)saveSalary(view.paysheet.uid,$('#pbase').value)});
   on('#asave','click',()=>{if(view.paysheet)addAdvance(view.paysheet.uid,$('#aamt').value,$('#aday').value,$('#anote').value)});
   on('#msave','click',()=>{if(view.paysheet)saveMonth(view.paysheet.uid,$('#mym').value,$('#mbase').value,$('#madv').value,$('#mded').value,$('#mbonus').value,$('#mnote').value)});

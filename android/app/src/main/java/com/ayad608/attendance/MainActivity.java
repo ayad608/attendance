@@ -4,7 +4,9 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.DownloadManager;
+import android.app.NotificationManager;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -46,6 +48,7 @@ import java.io.OutputStream;
  * the files it generates (PDF, Word, JSON backup) into the phone's Downloads folder.
  */
 public class MainActivity extends Activity {
+    private static final int REQ_NOTIF = 4711;
 
     private static final String START_URL = "https://ayad608.github.io/attendance/";
     private static final String FOLDER = "عروض الأسعار";
@@ -141,6 +144,7 @@ public class MainActivity extends Activity {
         WebView.setWebContentsDebuggingEnabled(false);
 
         web.addJavascriptInterface(new Saver(), "AndroidSaver");
+        web.addJavascriptInterface(new Bridge(), "NRC");
 
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -383,6 +387,64 @@ public class MainActivity extends Activity {
     }
 
     /** Bridge exposed to the page as AndroidSaver. */
+    /** Small bridge the page uses for attendance reminders. */
+    public class Bridge {
+        @JavascriptInterface
+        public void setReminders(String json) {
+            try {
+                org.json.JSONObject o = new org.json.JSONObject(json == null ? "{}" : json);
+                Reminders.save(MainActivity.this,
+                        o.optString("name", ""),
+                        o.optString("inTime", ""),
+                        o.optString("outTime", ""),
+                        o.optBoolean("inDone", false),
+                        o.optBoolean("outDone", false),
+                        o.optString("day", Reminders.todayKey()));
+            } catch (Exception ignored) {
+            }
+        }
+
+        @JavascriptInterface
+        public String notifStatus() {
+            if (Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                return Reminders.prefs(MainActivity.this).getBoolean("asked", false) ? "denied" : "ask";
+            }
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            boolean on = nm == null || nm.areNotificationsEnabled();
+            return on ? "granted" : "denied";
+        }
+
+        @JavascriptInterface
+        public void requestNotif() {
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    Reminders.prefs(MainActivity.this).edit().putBoolean("asked", true).apply();
+                    if (Build.VERSION.SDK_INT >= 33
+                            && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_NOTIF);
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void openNotifSettings() {
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    try {
+                        Intent i = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                        i.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(i);
+                    } catch (Exception e) {
+                        toast("افتح إعدادات التليفون واختار التطبيقات");
+                    }
+                }
+            });
+        }
+    }
+
     public class Saver {
         @JavascriptInterface
         public void saveFile(final String name, final String mime, final String b64) {
