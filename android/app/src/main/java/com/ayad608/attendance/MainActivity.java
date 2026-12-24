@@ -429,6 +429,28 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void setSession(final String email, final String password) {
+            if (email == null || email.isEmpty() || password == null || password.isEmpty()) return;
+            new Thread(new Runnable() {
+                public void run() {
+                    ChatWatcher.start(MainActivity.this, email, password);
+                }
+            }).start();
+        }
+
+        @JavascriptInterface
+        public void setChatSeen(final long millis) {
+            ChatWatcher.prefs(MainActivity.this).edit().putLong("seenAt", millis).apply();
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(3);
+        }
+
+        @JavascriptInterface
+        public void stopSession() {
+            ChatWatcher.stop(MainActivity.this);
+        }
+
+        @JavascriptInterface
         public void openNotifSettings() {
             runOnUiThread(new Runnable() {
                 public void run() {

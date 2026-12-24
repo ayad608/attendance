@@ -436,6 +436,8 @@ function openChat(){
       const ms=s.docs.map(d=>({id:d.id,...d.data()}));
       const t=x=>x.at?(x.at.toMillis?x.at.toMillis():new Date(x.at).getTime()):Date.now();
       chatMsgs=ms.sort((a,b)=>t(a)-t(b));
+      try{const newest=chatMsgs.length?t(chatMsgs[chatMsgs.length-1]):0;
+        if(newest&&window.NRC&&window.NRC.setChatSeen)window.NRC.setChatSeen(newest)}catch(e){}
       if(view.tab==='chat')render();
     },()=>{chatMsgs=[]});
   }catch(e){}
@@ -455,9 +457,11 @@ async function sendChat(txt){
 async function doLogin(email,pw){
   if(view.busy)return;
   if(email&&email.indexOf('@')<0)email=email.toLowerCase()+'@nrc-staff.app';
+  window.__lastLogin={email,pw};
   view.busy=true;render();
   try{await api.signIn(A,email,pw)}
   catch(e){view.busy=false;view.err=errMsg(e);render();return}
+  try{if(window.NRC&&window.NRC.setSession&&email&&pw)window.NRC.setSession(email,pw)}catch(e){}
   view.busy=false;
 }
 async function doSignup(name,email,pw,code){
@@ -492,7 +496,7 @@ async function doSignup(name,email,pw,code){
     view.busy=false;view.err=errMsg(e);render();
   }
 }
-async function doLogout(){if(chatUnsub){try{chatUnsub()}catch(e){}chatUnsub=null}chatMsgs=[];myPay=null;myAdv=[];myMonths=[];payAll={};payMonths=[];payAdv=[];view.paysheet=null;view.chatDraft='';try{await api.signOut(A)}catch(e){}}
+async function doLogout(){try{if(window.NRC&&window.NRC.stopSession)window.NRC.stopSession()}catch(e){}if(chatUnsub){try{chatUnsub()}catch(e){}chatUnsub=null}chatMsgs=[];myPay=null;myAdv=[];myMonths=[];payAll={};payMonths=[];payAdv=[];view.paysheet=null;view.chatDraft='';try{await api.signOut(A)}catch(e){}}
 async function checkIn(){
   if(!me)return;
   if(!online()){toast('محتاج نت عشان تسجل. الوقت بيتحسب من السيرفر مش من الموبايل.');return}
