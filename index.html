@@ -313,10 +313,10 @@ async function addCustody(uid,item,qty,amount,note,date){
   try{
     const ref=api.doc(api.collection(DB,'custody'));
     const cid=ref.id;
-    await api.setDoc(ref,{uid,name:emp.name||'',item:String(item).trim(),qty:Number(qty)||1,amount:amt,date:d,note:String(note||'').trim(),returned:'',by:me.uid,byName:me.name||'',at:api.serverTimestamp(),cashId:'cash_'+cid});
+    await api.setDoc(ref,{uid,name:emp.name||'',item:String(item).trim(),qty:Number(qty)||1,amount:amt,date:d,note:String(note||'').trim(),returned:'',by:me.uid,byName:me.name||'',at:api.serverTimestamp(),cashId:cid});
     if(amt>0){
       try{
-        await api.setDoc(api.doc(DB,'meta','cash_'+cid),{id:'cash_'+cid,date:d,type:'out',amount:amt,desc:'عهدة: '+String(item).trim()+(emp.name?' — '+emp.name:''),customerId:'',cat:'عهد',by:me.uid,byName:me.name||'',at:Date.now()});
+        await api.setDoc(api.doc(DB,'cash',cid),{id:cid,date:d,type:'out',amount:amt,desc:'عهدة: '+String(item).trim()+(emp.name?' — '+emp.name:''),customerId:'',cat:'عهد',by:me.uid,byName:me.name||'',at:Date.now()});
       }catch(e2){toast('العهدة اتسجلت، بس ماقدرناش نكتبها في الخزينة')}
     }
     toast('اتسجلت العهدة');
