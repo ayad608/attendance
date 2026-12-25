@@ -20,6 +20,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
+import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
@@ -49,6 +50,9 @@ import java.io.OutputStream;
  */
 public class MainActivity extends Activity {
     private static final int REQ_NOTIF = 4711;
+    private static final int REQ_LOC = 4712;
+    private String geoOrigin;
+    private GeolocationPermissions.Callback geoCallback;
 
     private static final String START_URL = "https://ayad608.github.io/attendance/";
     private static final String FOLDER = "عروض الأسعار";
@@ -124,6 +128,7 @@ public class MainActivity extends Activity {
         setContentView(root);
 
         WebSettings s = web.getSettings();
+        s.setGeolocationEnabled(true);
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
@@ -190,6 +195,19 @@ public class MainActivity extends Activity {
         });
 
         web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback cb) {
+                if (Build.VERSION.SDK_INT >= 23
+                        && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                    geoOrigin = origin;
+                    geoCallback = cb;
+                    requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_LOC);
+                    return;
+                }
+                cb.invoke(origin, true, false);
+            }
+
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> cb,
                                              FileChooserParams params) {
@@ -288,6 +306,17 @@ public class MainActivity extends Activity {
             if (filePathCallback != null) {
                 filePathCallback.onReceiveValue(out);
                 filePathCallback = null;
+            }
+            return;
+        }
+        if (requestCode == REQ_LOC) {
+            if (geoCallback != null) {
+                boolean ok = Build.VERSION.SDK_INT < 23
+                        || checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                        || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                geoCallback.invoke(geoOrigin, ok, false);
+                geoCallback = null;
+                geoOrigin = null;
             }
             return;
         }

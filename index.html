@@ -513,9 +513,17 @@ async function checkIn(){
       throw Object.assign(new Error('device'),{code:'permission-denied'});
     }
     const day=cairoDay();
-    await api.setDoc(api.doc(DB,'attendance',me.uid+'_'+day),{
-      uid:me.uid,name:me.name||'',day,deviceId:deviceId(),inAt:api.serverTimestamp(),outAt:null
-    });
+    const pos=await getPos();
+    const base={uid:me.uid,name:me.name||'',day,deviceId:deviceId(),inAt:api.serverTimestamp(),outAt:null};
+    const withPos=pos?{...base,inLat:pos.lat,inLon:pos.lon,inAcc:pos.acc}:base;
+    try{
+      await api.setDoc(api.doc(DB,'attendance',me.uid+'_'+day),withPos);
+    }catch(e1){
+      if(pos&&String((e1&&e1.code)||'').includes('permission-denied')){
+        await api.setDoc(api.doc(DB,'attendance',me.uid+'_'+day),base);
+        toast('اتسجل الحضور من غير موقع');
+      }else throw e1;
+    }
     view.busy=false;
     await refreshHome();
     toast('تم تسجيل الحضور '+fmtTime(todayRow&&todayRow.inAt));
@@ -541,7 +549,17 @@ async function doCheckOut(report){
         await api.setDoc(api.doc(DB,'reports',me.uid+'_'+cairoDay()),{uid:me.uid,name:me.name||'',day:cairoDay(),text:txt,at:api.serverTimestamp()});
       }catch(e2){toast('التقرير ماتحفظش، بس الانصراف هيتسجل')}
     }
-    await api.updateDoc(api.doc(DB,'attendance',todayRow.id),{outAt:api.serverTimestamp(),outDeviceId:deviceId()});
+    const pos=await getPos();
+    const outBase={outAt:api.serverTimestamp(),outDeviceId:deviceId()};
+    const outPos=pos?{...outBase,outLat:pos.lat,outLon:pos.lon,outAcc:pos.acc}:outBase;
+    try{
+      await api.updateDoc(api.doc(DB,'attendance',todayRow.id),outPos);
+    }catch(e1){
+      if(pos&&String((e1&&e1.code)||'').includes('permission-denied')){
+        await api.updateDoc(api.doc(DB,'attendance',todayRow.id),outBase);
+        toast('اتسجل الانصراف من غير موقع');
+      }else throw e1;
+    }
     view.busy=false;
     await refreshHome();
     if(me.uid)await loadMyReports();
@@ -642,6 +660,7 @@ function homeBody(){
     <span class="pill ${pill}">${esc(status)}</span>
     <div style="margin-top:14px">${btn}</div>
     ${state==='done'?`<div class="muted" style="margin-top:8px">حضور ${inT} · انصراف ${outT}</div>`:''}
+    ${todayRow&&(todayRow.inLat!=null||todayRow.outLat!=null)?`<div class="muted" style="margin-top:6px">الموقع اتسجل وقت التسجيل · <a href="${mapsLink(todayRow.outLat!=null?todayRow.outLat:todayRow.inLat,todayRow.outLat!=null?todayRow.outLon:todayRow.inLon)}" target="_blank" rel="noopener">شوف على الخريطة</a></div>`:''}
   </div>
   <div class="card">
     <h2>آخر أيامك</h2>
@@ -698,7 +717,8 @@ function dayBody(){
       return `<div class="item" data-edit="${esc(t.uid)}"><div class="g">
         <div class="n">${esc(t.name||'')}</div>
         <div class="t">${r?(inn?'حضور '+inn:'—')+' · '+(out?'انصراف '+out:'مفيش انصراف'):'<span class="pill bad">لم يسجل</span>'}
-        ${r&&r.editNote?`<br><span class="muted">تعديل: ${esc(r.editNote)}</span>`:''}</div></div>
+        ${r&&r.editNote?`<br><span class="muted">تعديل: ${esc(r.editNote)}</span>`:''}
+        ${r&&(r.inLat!=null||r.outLat!=null)?`<br><a class="muted" href="${mapsLink(r.outLat!=null?r.outLat:r.inLat,r.outLat!=null?r.outLon:r.inLon)}" target="_blank" rel="noopener">الموقع على الخريطة</a>`:''}</div></div>
         <span class="pill">تعديل</span></div>`}).join('')||'<div class="muted">مفيش موظفين معتمدين لسه.</div>'}
   </div>`;
 }
@@ -737,6 +757,23 @@ function accountBody(){
     <div class="muted" style="margin-top:6px">${me.deviceId?'مربوط بجهاز':'لسه مش مربوط بجهاز'}</div>
   </div>
   <button class="btn ghost" id="out">تسجيل خروج</button>`;
+}
+function getPos(){
+  return new Promise(res=>{
+    try{
+      if(!navigator.geolocation)return res(null);
+      const t=setTimeout(()=>res(null),9000);
+      navigator.geolocation.getCurrentPosition(
+        p=>{clearTimeout(t);res({lat:p.coords.latitude,lon:p.coords.longitude,acc:Math.round(p.coords.accuracy||0)})},
+        ()=>{clearTimeout(t);res(null)},
+        {enableHighAccuracy:true,timeout:8000,maximumAge:0}
+      );
+    }catch(e){res(null)}
+  });
+}
+function mapsLink(lat,lon){
+  if(lat==null||lon==null)return '';
+  return 'https://maps.google.com/?q='+Number(lat).toFixed(6)+','+Number(lon).toFixed(6);
 }
 function hhmm(t){return /^\d{2}:\d{2}$/.test(String(t||''))?t:''}
 function syncReminders(){
