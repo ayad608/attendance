@@ -621,6 +621,7 @@ async function approve(uid,name,role){
   }catch(e){view.err=errMsg(e);render()}
 }
 async function setRole(uid,role){
+  if(me&&uid===me.uid&&role!=='admin'){toast('مش هينفع تغيّر دور الحساب اللي انت داخل بيه من هنا.');return}
   try{await api.updateDoc(api.doc(DB,'staff',uid),{role});toast('اتغير الدور');await loadTeam();render()}
   catch(e){view.err=errMsg(e);render()}
 }
@@ -629,6 +630,7 @@ async function resetDevice(uid){
   catch(e){view.err=errMsg(e);render()}
 }
 async function setActive(uid,active){
+  if(me&&uid===me.uid&&!active){toast('مش هينفع توقف الحساب اللي انت داخل بيه من هنا.');return}
   try{await api.updateDoc(api.doc(DB,'staff',uid),{active});toast(active?'اتفتح':'اتقفل');await loadTeam();render()}
   catch(e){view.err=errMsg(e);render()}
 }
@@ -854,6 +856,7 @@ function outSheet(){
 function empSheet(){
   const e=view.emp;if(!e)return '';
   const t=team.find(x=>x.uid===e.uid)||{};
+  const self=!!(me&&e.uid===me.uid);
   const removed=t.removed===true;
   const c=empCounts;
   return `<div class="sheet" id="sheet"><div>
@@ -865,7 +868,9 @@ function empSheet(){
     <label style="margin-top:14px">ميعاد الحضور</label><input id="ein" type="time" value="${esc(t.inTime||'')}">
     <label>ميعاد الانصراف</label><input id="eout" type="time" value="${esc(t.outTime||'')}">
     <div style="margin-top:8px"><button class="btn ghost sm" id="esavetimes">حفظ المواعيد</button></div>
-    <label style="margin-top:14px">الدور</label>
+    ${self?`<div class="muted" style="margin-top:14px">ده حسابك إنت: تغيير الدور والقفل والحذف مش متاحين من هنا.</div>
+    <div style="margin-top:8px"><button class="btn ghost sm" id="eresetdev">فصل الجهاز</button></div>`
+    :`<label style="margin-top:14px">الدور</label>
     <select id="erole">${['employee','payroll','admin'].map(r=>`<option value="${r}" ${t.role===r?'selected':''}>${ROLE_AR[r]}</option>`).join('')}</select>
     <div class="row" style="margin-top:8px">
       <button class="btn ghost sm" id="esaverole">حفظ الدور</button>
@@ -879,7 +884,7 @@ function empSheet(){
         <div class="row"><button class="btn danger sm" id="edel2">تأكيد الحذف</button><button class="btn ghost sm" id="edelcancel">إلغاء</button></div>`
         :`<button class="btn danger sm" id="edel">حذف الموظف</button>`}
       `}
-    </div>
+    </div>`}
   </div></div>`;
 }
 async function countEmp(uid){
@@ -898,6 +903,7 @@ async function saveEmpName(uid,name){
   catch(e){view.err=errMsg(e);render()}
 }
 async function removeEmp(uid){
+  if(me&&uid===me.uid){toast('مش هينفع تحذف الحساب اللي انت داخل بيه من هنا.');return}
   try{
     await api.updateDoc(api.doc(DB,'staff',uid),{active:false,removed:true,removedAt:api.serverTimestamp(),removedBy:me.uid});
     toast('الموظف اتحذف من الفريق');view.emp=null;view.empConfirm=false;
