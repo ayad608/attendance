@@ -144,7 +144,8 @@ function cairoToDate(day,hhmm){
   return new Date(base-2*3600e3);
 }
 function errMsg(e){
-  const c=(e&&e.code)||'';
+  try{
+  const c=String((e&&e.code)||'');
   if(c.includes('permission-denied'))return 'مش مسموح بالعملية دي. لو ده حصل وانت بتسجل حضور، اطلب من المسؤول يفتح حسابك أو يصفّر الجهاز.';
   if(c.includes('unavailable')||c.includes('network'))return 'مفيش اتصال بالنت دلوقتي. جرّب تاني.';
   if(c.includes('auth/invalid-credential')||c.includes('auth/wrong-password')||c.includes('auth/user-not-found'))return 'البريد أو كلمة المرور غلط.';
@@ -152,7 +153,8 @@ function errMsg(e){
   if(c.includes('auth/weak-password'))return 'كلمة المرور لازم ٦ حروف على الأقل.';
   if(c.includes('auth/invalid-email'))return 'البريد الإلكتروني مش صحيح.';
   if(c.includes('auth/too-many-requests'))return 'محاولات كتير. استنى شوية وجرّب تاني.';
-  return 'حصل خطأ: '+((e&&e.message)||e);
+  return 'حصل خطأ: '+String((e&&e.message)||e||'خطأ غير معروف');
+  }catch(_){return 'حصل خطأ غير معروف. جرّب تاني.'}
 }
 
 /* ================= فايربيز ================= */
@@ -309,7 +311,7 @@ async function addCustody(uid,item,qty,amount,note,date){
   if(!(amt>=0)){toast('اكتب قيمة صحيحة');return}
   const d=date||cairoDay();
   try{
-    const ref=api.doc(DB,api.collection(DB,'custody'));
+    const ref=api.doc(api.collection(DB,'custody'));
     const cid=ref.id;
     await api.setDoc(ref,{uid,name:emp.name||'',item:String(item).trim(),qty:Number(qty)||1,amount:amt,date:d,note:String(note||'').trim(),returned:'',by:me.uid,byName:me.name||'',at:api.serverTimestamp(),cashId:'cash_'+cid});
     if(amt>0){
@@ -408,7 +410,7 @@ async function addAdvance(uid,amount,day,note){
   const d=day||cairoDay();
   const t=team.find(x=>x.uid===uid)||{};
   try{
-    await api.setDoc(api.doc(DB,api.collection(DB,'advances')),{uid,name:t.name||'',amount:amt,day:d,ym:d.slice(0,7),note:String(note||'').trim(),by:me.uid,byName:me.name||'',at:api.serverTimestamp()});
+    await api.setDoc(api.doc(api.collection(DB,'advances')),{uid,name:t.name||'',amount:amt,day:d,ym:d.slice(0,7),note:String(note||'').trim(),by:me.uid,byName:me.name||'',at:api.serverTimestamp()});
     toast('اتسجلت السلفة');
     await loadPaySel(uid);render();
   }catch(e){view.err=errMsg(e);render()}
@@ -452,11 +454,13 @@ function openChat(){
   }catch(e){view.chatErr=chatErrText(e)}
 }
 function chatErrText(e){
+  try{
   const c=String((e&&e.code)||'');
   if(c.includes('permission-denied'))return 'السيرفر رفض قراءة الشات. القواعد على فايربيز مش سامحة بالشات لحد دلوقتي.';
   if(c.includes('unavailable')||c.includes('network'))return 'مفيش اتصال بالنت. جرّب تاني.';
   if(c.includes('failed-precondition'))return 'السيرفر محتاج فهرس (index) للشات. ابعتلي الرسالة دي.';
-  return 'الشات مش شغال: '+((e&&e.message)||c||'خطأ غير معروف');
+  return 'الشات مش شغال: '+String((e&&e.message)||c||'خطأ غير معروف');
+  }catch(_){return 'الشات مش شغال: خطأ غير معروف. جرّب تاني.'}
 }
 async function chatRefresh(){
   chatMsgs=[];view.chatErr='';
@@ -473,7 +477,7 @@ async function sendChat(txt){
   if(!t||!me)return;
   if(t.length>2000){toast('الرسالة طويلة — ٢٠٠٠ حرف بالكتير');return}
   try{
-    await api.setDoc(api.doc(DB,api.collection(DB,'chat')),{uid:me.uid,name:me.name||'',text:t,at:api.serverTimestamp()});
+    await api.setDoc(api.doc(api.collection(DB,'chat')),{uid:me.uid,name:me.name||'',text:t,at:api.serverTimestamp()});
     view.chatDraft='';view.chatAuto=true;
     const el=$('#cmsg');if(el)el.value='';
   }catch(e){view.chatErr=chatErrText(e);toast(errMsg(e));render()}
