@@ -433,6 +433,7 @@ async function saveMonth(uid,ym,base,adv,ded,bonus,note){
 }
 function openChat(){
   if(chatUnsub)return;
+  view.chatErr='';
   try{
     const q=api.query(api.collection(DB,'chat'),api.orderBy('at','desc'),api.limit(60));
     chatUnsub=api.onSnapshot(q,s=>{
@@ -441,9 +442,31 @@ function openChat(){
       chatMsgs=ms.sort((a,b)=>t(a)-t(b));
       try{const newest=chatMsgs.length?t(chatMsgs[chatMsgs.length-1]):0;
         if(newest&&window.NRC&&window.NRC.setChatSeen)window.NRC.setChatSeen(newest)}catch(e){}
+      view.chatErr='';
       if(view.tab==='chat')render();
-    },()=>{chatMsgs=[]});
-  }catch(e){}
+    },e=>{
+      chatUnsub=null;
+      view.chatErr=chatErrText(e);
+      if(view.tab==='chat')render();
+    });
+  }catch(e){view.chatErr=chatErrText(e)}
+}
+function chatErrText(e){
+  const c=String((e&&e.code)||'');
+  if(c.includes('permission-denied'))return 'السيرفر رفض قراءة الشات. القواعد على فايربيز مش سامحة بالشات لحد دلوقتي.';
+  if(c.includes('unavailable')||c.includes('network'))return 'مفيش اتصال بالنت. جرّب تاني.';
+  if(c.includes('failed-precondition'))return 'السيرفر محتاج فهرس (index) للشات. ابعتلي الرسالة دي.';
+  return 'الشات مش شغال: '+((e&&e.message)||c||'خطأ غير معروف');
+}
+async function chatRefresh(){
+  chatMsgs=[];view.chatErr='';
+  try{
+    const q=api.query(api.collection(DB,'chat'),api.orderBy('at','desc'),api.limit(60));
+    const s2=await api.getDocs(q);
+    const t=x=>x.at?(x.at.toMillis?x.at.toMillis():new Date(x.at).getTime()):Date.now();
+    chatMsgs=s2.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>t(a)-t(b));
+  }catch(e){view.chatErr=chatErrText(e)}
+  render();
 }
 async function sendChat(txt){
   const t=String(txt||'').trim();
@@ -453,7 +476,7 @@ async function sendChat(txt){
     await api.setDoc(api.doc(DB,api.collection(DB,'chat')),{uid:me.uid,name:me.name||'',text:t,at:api.serverTimestamp()});
     view.chatDraft='';view.chatAuto=true;
     const el=$('#cmsg');if(el)el.value='';
-  }catch(e){toast(errMsg(e))}
+  }catch(e){view.chatErr=chatErrText(e);toast(errMsg(e));render()}
 }
 
 /* ================= عمليات ================= */
@@ -958,6 +981,8 @@ function chatBody(){
   return `<div class="card">
     <h2>شات الموظفين</h2>
     <div class="muted">رسايل نصية بس — كل الفريق المعتمد بيشوف الشات.</div>
+    ${view.chatErr?`<div class="err" style="margin:8px 0">${esc(view.chatErr)}</div>
+      <div class="row" style="margin-bottom:8px"><button class="btn ghost sm" id="crefresh">جرّب تاني</button></div>`:''}
     <div style="margin-top:8px" id="clist">
       ${chatMsgs.map(m=>`<div class="item" style="align-items:flex-start"><div class="g">
         <div class="n">${esc(m.name||'')} <span class="muted" style="font-weight:400">${fmtTime(m.at)}</span></div>
@@ -1105,6 +1130,7 @@ function wire(){
     render();
   }));
   on('#csend','click',()=>sendChat($('#cmsg')?$('#cmsg').value:''));
+  on('#crefresh','click',()=>{if(chatUnsub){try{chatUnsub()}catch(e){}chatUnsub=null}chatRefresh()});
   on('#cmsg','input',e=>{view.chatDraft=e.target.value});
   on('#cmsg','keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){sendChat(e.target.value)}});
   on('#pclose','click',()=>{view.paysheet=null;payMonths=[];payAdv=[];render()});
