@@ -332,7 +332,24 @@ function cuSpent(cid){return cuExpFor(cid).reduce((a,e)=>a+(Number(e.amount)||0)
 function cuRemain(c){return Math.max(0,(Number(c&&c.amount)||0)-cuSpent(c&&c.id))}
 function cuRemainTotal(list){return (list||[]).filter(c=>!String(c.settle||'')).reduce((a,c)=>a+cuRemain(c),0)}
 function cuDay(d){const p=String(d||'').split('-');return p.length===3?((+p[2])+'/'+(+p[1])+'/'+p[0]):String(d||'')}
+function cuMoreNote(hidden){return hidden>0?`<div class="t"><span class="muted">+${NF.format(hidden)} مصروف قبل كده</span></div>`:''}
 function cuStateTxt(c){const k=String((c&&c.settle)||'');return CU_SETTLE[k]?CU_SETTLE[k]:(cuRemain(c)>0?'غير مسوى':'')}
+function cuSettleRow(c){
+  const rm=cuRemain(c);if(!(rm>0))return '';
+  const k=String(c.settle||'');
+  const btns=[['salary','خصم من المرتب'],['advance','سلفة'],['purchase','مشتريات'],['','سيبها معلقة']]
+    .map(([kk,ll])=>`<button class="btn ${(kk&&k===kk)?'':'ghost'} sm" style="min-height:34px;height:34px;white-space:nowrap;font-size:12.5px;padding:0 6px" data-cusettle="${esc(c.id)}" data-k="${kk}">${ll}</button>`).join('');
+  return `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:2px 0 12px">${btns}</div>`;
+}
+async function settleCustody(id,k){
+  const c=custodyAll.find(x=>x.id===id);if(!c)return;
+  const key=CU_SETTLE[k]?String(k):'';
+  try{
+    await api.updateDoc(api.doc(DB,'custody',id),{settle:key,settleAt:key?Date.now():0,settleBy:key?me.uid:'',settleByName:key?(me.name||''):''});
+    toast(key?('اتسجلت: '+CU_SETTLE[key]):'سيبناها معلقة على الموظف');
+    await loadCustody();render();
+  }catch(e){view.err=errMsg(e);render()}
+}
 async function addCustodyExpense(cid,amount,desc,date){
   const c=myCustody.find(x=>x.id===cid)||{};
   const amt=Number(amount);
@@ -344,26 +361,6 @@ async function addCustodyExpense(cid,amount,desc,date){
     await api.setDoc(api.doc(api.collection(DB,'custody_expenses')),{custodyId:cid,uid:me.uid,amount:amt,desc:String(desc||'').trim(),date:date||cairoDay(),by:me.uid,byName:me.name||'',at:api.serverTimestamp()});
     view.cusSheet=null;toast('اتسجل المصروف');
     await loadMyCustody();render();
-  }catch(e){view.err=errMsg(e);render()}
-}
-async function addCustody(uid,item,qty,amount,note,date){
-  const emp=(team.find(x=>x.uid===uid)||{});
-  const amt=Number(amount);
-  if(!uid){toast('اختار الموظف');return}
-  if(!String(item||'').trim()){toast('اكتب اسم العهدة');return}
-  if(!(amt>=0)){toast('اكتب قيمة صحيحة');return}
-  const d=date||cairoDay();
-  try{
-    const ref=api.doc(api.collection(DB,'custody'));
-    const cid=ref.id;
-    await api.setDoc(ref,{uid,name:emp.name||'',item:String(item).trim(),qty:Number(qty)||1,amount:amt,date:d,note:String(note||'').trim(),returned:'',settle:'',by:me.uid,byName:me.name||'',at:api.serverTimestamp(),cashId:cid});
-    if(amt>0){
-      try{
-        await api.setDoc(api.doc(DB,'cash',cid),{id:cid,date:d,type:'out',amount:amt,desc:'عهدة: '+String(item).trim()+(emp.name?' — '+emp.name:''),customerId:'',cat:'عهد',cashId:cid,by:me.uid,byName:me.name||'',at:Date.now()});
-      }catch(e2){toast('العهدة اتسجلت، بس ماقدرناش نكتبها في الخزينة')}
-    }
-    toast('اتسجلت العهدة');
-    await loadCustody();render();
   }catch(e){view.err=errMsg(e);render()}
 }
 async function markReturned(id){
@@ -412,30 +409,17 @@ async function createAccount(username,name,password,role){
   }
 }
 function custodyCardAdmin(){
-  const inTeam=new Set(team.map(t=>t.uid));
-  const list=team.filter(t=>t.active!==false&&t.removed!==true)
-    .concat(dayRows.filter(r=>!inTeam.has(r.uid)).map(r=>({uid:r.uid,name:r.name||'',ghost:true})));
-  const open=custodyAll.filter(c=>!c.returned);
   const pend=custodyAll.filter(c=>!String(c.settle||'')&&cuRemain(c)>0);
   return `<div class="card"><h2>العهد (${custodyAll.length})</h2>
-    <div class="muted">العهدة بتتسجل من البرنامج الأساسي وبتنزل على حساب الموظف هنا. الموظف بيسجل مصاريفه، والمتبقي بيفضل «غير مسوى» لحد ما مسؤول الخزنة يحدده.</div>
-    ${pend.length?`<div class="item"><div class="g"><div class="n">غير مسوى (${pend.length})</div><div class="t">مستني قرار مسؤول الخزنة</div></div><b>${money(cuRemainTotal(pend))}</b></div>`:''}
+    <div class="muted">العهدة بتتسجل من البرنامج الأساسي وبتنزل على حساب الموظف هنا. الموظف بيسجل مصاريفه، والمتبقي «غير مسوى» لحد ما تحدد: خصم من المرتب، سلفة، ولا مشتريات — من هنا أو من البرنامج الأساسي.</div>
+    ${pend.length?`<div class="item"><div class="g"><div class="n">غير مسوى (${pend.length})</div><div class="t">مستني قرار التسوية</div></div><b>${money(cuRemainTotal(pend))}</b></div>`:''}
     ${custodyAll.slice(0,20).map(c=>{const amt=Number(c.amount)||0,sp=cuSpent(c.id),rm=cuRemain(c),ex=cuExpFor(c.id),st=cuStateTxt(c);
       return `<div class="item"><div class="g">
       <div class="n">${esc(c.item||'')} — ${esc(c.name||'')}</div>
       <div class="t">${money(amt)} · ${cuDay(c.date)}${c.returned?' · اتسلمت '+cuDay(c.returned):' · <span class="pill warn">مستحقة</span>'}</div>
       ${amt>0?`<div class="t">صرف ${money(sp)} · متبقي <b>${money(rm)}</b>${st?' · <span class="pill">'+esc(st)+'</span>':''}</div>`:''}
-      ${ex.length?`<div class="t">${ex.slice(-4).map(e=>esc(e.desc||'مصروف')+' '+money(e.amount)).join(' · ')}</div>`:''}</div>
-      ${c.returned?'':`<button class="btn ghost sm" style="flex:0 0 70px" data-ret="${esc(c.id)}">استلام</button>`}</div>`}).join('')||'<div class="muted">مفيش عهد مسجلة.</div>'}
-    <h2 style="margin-top:16px">عهدة جديدة (${open.length} مستحقة)</h2>
-    <label>الموظف</label>
-    <select id="cu">${list.map(t=>`<option value="${esc(t.uid)}">${esc(t.name||'')}</option>`).join('')}</select>
-    <label>العهدة</label><input id="ci" placeholder="مثال: عدة شغل / تليفون / عربية">
-    <div class="row"><div><label>الكمية</label><input id="cq" type="number" inputmode="numeric" value="1"></div>
-      <div><label>القيمة (جنيه)</label><input id="ca" type="number" inputmode="decimal" placeholder="0 لو ملهاش قيمة"></div></div>
-    <label>التاريخ</label><input id="cd" type="date" value="${cairoDay()}">
-    <label>ملاحظة</label><input id="cn" placeholder="اختياري">
-    <div style="margin-top:8px"><button class="btn good sm" id="csave">تسجيل العهدة</button></div>
+      ${ex.length?cuMoreNote(ex.length-4)+`<div class="t">${ex.slice(-4).map(e=>esc(e.desc||'مصروف')+' '+money(e.amount)).join(' · ')}</div>`:''}</div>
+      ${c.returned?'':`<button class="btn ghost sm" style="flex:0 0 70px" data-ret="${esc(c.id)}">استلام</button>`}</div>${cuSettleRow(c)}`}).join('')||'<div class="muted">مفيش عهد مسجلة.</div>'}
   </div>`;
 }
 function custodyCardMine(){
@@ -448,7 +432,7 @@ function custodyCardMine(){
       <div class="t">${money(amt)} · ${cuDay(c.date)}${c.returned?' · اتسلمت '+cuDay(c.returned):''}</div>
       ${amt>0?`<div class="t">${sp>0?'صرفت '+money(sp)+' · ':''}المتبقي <b>${money(rm)}</b></div>`:''}
       ${st?`<div class="t"><span class="pill ${String(c.settle||'')?'good':'warn'}">${esc(st)}</span></div>`:''}
-      ${ex.length?`<div class="t">${ex.slice(-6).map(e=>esc(e.desc||'مصروف')+' '+money(e.amount)+' · '+cuDay(e.date)).join('<br>')}</div>`:''}</div>
+      ${ex.length?cuMoreNote(ex.length-6)+`<div class="t">${ex.slice(-6).map(e=>esc(e.desc||'مصروف')+' '+money(e.amount)+' · '+cuDay(e.date)).join('<br>')}</div>`:''}</div>
       ${(amt>0&&!String(c.settle||'')&&rm>0)?`<button class="btn ghost sm" style="flex:0 0 98px;align-self:flex-start;min-height:36px;height:36px;white-space:nowrap;font-size:13px;padding:0 8px" data-cuexp="${esc(c.id)}">+ مصروف</button>`:''}</div>`}).join('')||'<div class="muted">مفيش عهد عليك.</div>'}
   </div>`;
 }
@@ -1287,7 +1271,7 @@ function wire(){
     const nt=$('#anote');if(nt&&!nt.value)nt.value='عهدة: '+(c.item||'');
     toast('المبلغ اتحط في خانة السلفة — راجع واضغط تسجيل السلفة');
   }));
-  on('#csave','click',()=>addCustody($('#cu')?$('#cu').value:'',$('#ci')?$('#ci').value:'',$('#cq')?$('#cq').value:'',$('#ca')?$('#ca').value:'',$('#cn')?$('#cn').value:'',$('#cd')?$('#cd').value:''));
+  document.querySelectorAll('[data-cusettle]').forEach(b=>b.addEventListener('click',()=>settleCustody(b.dataset.cusettle,b.dataset.k)));
   on('#ncreate','click',()=>createAccount($('#nu')?$('#nu').value:'',$('#nn')?$('#nn').value:'',$('#np')?$('#np').value:'',$('#nr')?$('#nr').value:'employee'));
   document.querySelectorAll('[data-ret]').forEach(b=>b.addEventListener('click',()=>markReturned(b.dataset.ret)));
   document.querySelectorAll('[data-emp]').forEach(b=>b.addEventListener('click',async()=>{
