@@ -114,6 +114,40 @@ public class ChatWatcher {
         return null;
     }
 
+    /** Newest assigned task for this user: {at, title, status, id} or null. */
+    static String[] newestTask(Context c, String idToken, String uid) {
+        try {
+            String url = "https://firestore.googleapis.com/v1/projects/" + PROJECT
+                    + "/databases/(default)/documents:runQuery";
+            String body = "{\"structuredQuery\":{\"from\":[{\"collectionId\":\"tasks\"}],"
+                    + "\"where\":{\"fieldFilter\":{\"field\":{\"fieldPath\":\"uid\"},\"op\":\"EQUAL\","
+                    + "\"value\":{\"stringValue\":\"" + uid + "\"}}},\"limit\":20}}";
+            String json = postAuth(url, body, idToken);
+            org.json.JSONArray arr = new org.json.JSONArray(json);
+            String[] best = null;
+            long bestAt = 0;
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject row = arr.optJSONObject(i);
+                if (row == null) continue;
+                org.json.JSONObject doc = row.optJSONObject("document");
+                if (doc == null) continue;
+                org.json.JSONObject f = doc.optJSONObject("fields");
+                if (f == null) continue;
+                String at = f.optJSONObject("at") == null ? "" : f.optJSONObject("at").optString("timestampValue", "");
+                long t = ChatJobService.parseMillis(at);
+                if (t <= bestAt) continue;
+                bestAt = t;
+                String title = f.optJSONObject("title") == null ? "" : f.optJSONObject("title").optString("stringValue", "");
+                String status = f.optJSONObject("status") == null ? "" : f.optJSONObject("status").optString("stringValue", "");
+                String id = doc.optString("name", "");
+                best = new String[]{at, title, status, id};
+            }
+            return best;
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
     static String post(String url, String body) throws Exception {
         return postAuth(url, body, null);
     }

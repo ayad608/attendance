@@ -37,6 +37,19 @@ public class ChatJobService extends JobService {
                             }
                         }
                     }
+                    // tasks assigned to this worker: ring once per new task
+                    String myUid2 = ChatWatcher.prefs(ctx).getString("uid", "");
+                    if (!myUid2.isEmpty()) {
+                        String[] task = ChatWatcher.newestTask(ctx, tok, myUid2);
+                        if (task != null && "new".equals(task[2]) && !task[1].isEmpty()) {
+                            long seenTask = ChatWatcher.prefs(ctx).getLong("seenTaskAt", 0);
+                            long at = parseMillis(task[0]);
+                            if (at > seenTask) {
+                                ChatJobService.notifyTask(ctx, task[1]);
+                                ChatWatcher.prefs(ctx).edit().putLong("seenTaskAt", at).apply();
+                            }
+                        }
+                    }
                 } catch (Exception ignored) {
                 }
                 jobFinished(params, false);
@@ -59,6 +72,33 @@ public class ChatJobService extends JobService {
         } catch (Exception e) {
             return 0;
         }
+    }
+
+    static final String CH_TASKS = "tasks";
+
+    static void notifyTask(Context c, String title) {
+        NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel ch = new NotificationChannel(CH_TASKS, "مهام جديدة", NotificationManager.IMPORTANCE_HIGH);
+            ch.enableVibration(true);
+            nm.createNotificationChannel(ch);
+        }
+        Intent open = new Intent(c, MainActivity.class);
+        open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
+        PendingIntent pi = PendingIntent.getActivity(c, 22, open, flags);
+        Notification.Builder b;
+        if (Build.VERSION.SDK_INT >= 26) b = new Notification.Builder(c, CH_TASKS);
+        else b = new Notification.Builder(c);
+        b.setSmallIcon(R.drawable.ic_stat_att)
+                .setContentTitle("مهمة جديدة")
+                .setContentText(title)
+                .setStyle(new Notification.BigTextStyle().bigText(title))
+                .setContentIntent(pi)
+                .setAutoCancel(true);
+        nm.notify(4, b.build());
     }
 
     static void notify(Context c, String name, String text) {

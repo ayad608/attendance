@@ -59,7 +59,17 @@ textarea{min-height:64px;resize:vertical}
 .item .t{font-size:12px;color:var(--muted)}
 .nav{position:fixed;bottom:0;left:0;right:0;background:var(--surface);border-top:1px solid var(--line);
   display:flex;padding:6px 4px calc(6px + env(safe-area-inset-bottom,0px));z-index:30}
-.nav button{flex:1;background:0;border:0;padding:6px 2px;font-size:11px;color:var(--muted);font-weight:600;cursor:pointer}
+.nav{overflow-x:auto}
+.nav button{flex:0 0 auto;min-width:62px;background:0;border:0;padding:6px 2px;font-size:11px;color:var(--muted);font-weight:600;cursor:pointer}
+.chip{display:inline-block;border:1px solid var(--line);background:var(--surface2);border-radius:999px;padding:8px 12px;margin:4px 4px 0 0;font-size:14px;font-weight:600;cursor:pointer}
+.sitepick{display:flex;align-items:center;gap:10px;padding:12px;border:1px solid var(--line);border-radius:12px;margin-top:8px;background:var(--surface);cursor:pointer}
+.sitepick .dot{width:10px;height:10px;border-radius:50%;background:var(--accent);flex:0 0 10px}
+.task{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.task:last-child{border-bottom:0}
+.tgl{display:flex;gap:6px;flex:0 0 auto}
+.tgl span{font-size:12px;font-weight:700;padding:6px 10px;border-radius:999px;border:1px solid var(--line);background:var(--surface2);color:var(--muted);cursor:pointer}
+.tgl span.on-done{background:var(--good-soft);color:var(--good);border-color:var(--good)}
+.tgl span.on-not{background:var(--bad-soft);color:var(--bad);border-color:var(--bad)}
 .nav button.on{color:var(--accent)}
 .nav button i{display:block;font-size:18px;font-style:normal;line-height:1.2}
 .err{background:var(--bad-soft);color:var(--bad);border-radius:10px;padding:10px;font-size:13px;margin:10px 0}
@@ -91,8 +101,10 @@ let MOD=null;
 let chatMsgs=[], chatUnsub=null;
 let lastRem='';
 let reportsDay=[], myReports=[], repBusy=false;
+let sites=[], myTasks=[], dayTasks=[], tasksUnsub=null, lastTaskAt=0;
+const PRESETS=['صيانة دورية','تغيير فلتر','قياس ضغط','زيارة موقع','استلام قطع غيار','تسليم تقرير'];
 let empCounts=null;
-let view={name:'boot',err:'',tab:'home',busy:false,edit:null,paysheet:null,timesheet:null,chatDraft:'',chatAuto:false,seg:'main',outSheet:false,reportDraft:''};
+let view={name:'boot',err:'',tab:'home',busy:false,edit:null,paysheet:null,timesheet:null,chatDraft:'',chatAuto:false,seg:'main',outSheet:false,reportDraft:'',siteSheet:false,assign:null,supSeg:'tasks',taskReasons:{}};
 
 /* ================= أدوات ================= */
 const $=s=>document.querySelector(s);
@@ -205,6 +217,7 @@ async function loadAccount(uid){
       if(d.active!==true){view={name:'stopped',err:'',tab:'home',busy:false};render();return}
       myReq=null;
       view={name:'app',err:'',tab:'home',busy:false};
+      watchMyTasks();
       if(d.role==='admin'){try{await api.setDoc(api.doc(DB,'setup','owner'),{code:api.deleteField()},{merge:true})}catch(e){}}
       await refreshHome();
       render();return;
@@ -526,12 +539,18 @@ async function doSignup(name,email,pw,code){
     view.busy=false;view.err=errMsg(e);render();
   }
 }
-async function doLogout(){try{if(window.NRC&&window.NRC.stopSession)window.NRC.stopSession()}catch(e){}if(chatUnsub){try{chatUnsub()}catch(e){}chatUnsub=null}chatMsgs=[];myPay=null;myAdv=[];myMonths=[];payAll={};payMonths=[];payAdv=[];view.paysheet=null;view.chatDraft='';try{await api.signOut(A)}catch(e){}}
+async function doLogout(){try{if(window.NRC&&window.NRC.stopSession)window.NRC.stopSession()}catch(e){}stopMyTasks();myTasks=[];if(chatUnsub){try{chatUnsub()}catch(e){}chatUnsub=null}chatMsgs=[];myPay=null;myAdv=[];myMonths=[];payAll={};payMonths=[];payAdv=[];view.paysheet=null;view.chatDraft='';try{await api.signOut(A)}catch(e){}}
 async function checkIn(){
-  if(!me)return;
+  if(!me||view.busy)return;
   if(!online()){toast('محتاج نت عشان تسجل. الوقت بيتحسب من السيرفر مش من الموبايل.');return}
-  if(view.busy)return;
-  view.busy=true;render();
+  view.siteSheet=true;view.err='';render();
+  try{await loadSites()}catch(e){}
+  if(view.siteSheet)render();
+}
+async function doCheckIn(site){
+  if(!me||view.busy)return;
+  if(!online()){toast('محتاج نت عشان تسجل.');return}
+  view.busy=true;view.siteSheet=false;render();
   try{
     if(!me.deviceId){
       await api.updateDoc(api.doc(DB,'staff',me.uid),{deviceId:deviceId()});
@@ -540,17 +559,10 @@ async function checkIn(){
       throw Object.assign(new Error('device'),{code:'permission-denied'});
     }
     const day=cairoDay();
-    const pos=await getPos();
-    const base={uid:me.uid,name:me.name||'',day,deviceId:deviceId(),inAt:api.serverTimestamp(),outAt:null};
-    const withPos=pos?{...base,inLat:pos.lat,inLon:pos.lon,inAcc:pos.acc}:base;
-    try{
-      await api.setDoc(api.doc(DB,'attendance',me.uid+'_'+day),withPos);
-    }catch(e1){
-      if(pos&&String((e1&&e1.code)||'').includes('permission-denied')){
-        await api.setDoc(api.doc(DB,'attendance',me.uid+'_'+day),base);
-        toast('اتسجل الحضور من غير موقع');
-      }else throw e1;
-    }
+    const base={uid:me.uid,name:me.name||'',day,deviceId:deviceId(),inAt:api.serverTimestamp(),outAt:null,
+      siteId:site?site.id:'',siteName:site?String(site.name||''):''};
+    await api.setDoc(api.doc(DB,'attendance',me.uid+'_'+day),base);
+    if(site){try{localStorage.setItem('nrc-last-site',site.id)}catch(e){}}
     view.busy=false;
     await refreshHome();
     toast('تم تسجيل الحضور '+fmtTime(todayRow&&todayRow.inAt));
@@ -570,23 +582,18 @@ async function doCheckOut(report){
   if(view.busy)return;
   view.busy=true;view.outSheet=false;render();
   const txt=String(report||'').trim();
+  const tasksOut=myTasks.map(t=>({id:t.id,title:t.title||'',status:t.status||'new',reason:t.reason||''}));
+  const doneCount=tasksOut.filter(t=>t.status==='done').length;
+  const summary=tasksOut.length?('خلصت '+doneCount+' من '+tasksOut.length+' مهام'):'';
   try{
-    if(txt.length>=3){
+    if(txt.length>=3||tasksOut.length){
+      const body=(txt.length>=3?txt:summary);
       try{
-        await api.setDoc(api.doc(DB,'reports',me.uid+'_'+cairoDay()),{uid:me.uid,name:me.name||'',day:cairoDay(),text:txt,at:api.serverTimestamp()});
+        await api.setDoc(api.doc(DB,'reports',me.uid+'_'+cairoDay()),{uid:me.uid,name:me.name||'',day:cairoDay(),text:body,tasks:tasksOut,at:api.serverTimestamp()});
       }catch(e2){toast('التقرير ماتحفظش، بس الانصراف هيتسجل')}
     }
-    const pos=await getPos();
     const outBase={outAt:api.serverTimestamp(),outDeviceId:deviceId()};
-    const outPos=pos?{...outBase,outLat:pos.lat,outLon:pos.lon,outAcc:pos.acc}:outBase;
-    try{
-      await api.updateDoc(api.doc(DB,'attendance',todayRow.id),outPos);
-    }catch(e1){
-      if(pos&&String((e1&&e1.code)||'').includes('permission-denied')){
-        await api.updateDoc(api.doc(DB,'attendance',todayRow.id),outBase);
-        toast('اتسجل الانصراف من غير موقع');
-      }else throw e1;
-    }
+    await api.updateDoc(api.doc(DB,'attendance',todayRow.id),outBase);
     view.busy=false;
     await refreshHome();
     if(me.uid)await loadMyReports();
@@ -629,6 +636,11 @@ async function resetDevice(uid){
   try{await api.updateDoc(api.doc(DB,'staff',uid),{deviceId:null});toast('الجهاز اتفصل. يقدر يدخل من موبايل جديد.');await loadTeam();render()}
   catch(e){view.err=errMsg(e);render()}
 }
+async function setSupervisor(uid,on){
+  if(me&&uid===me.uid){toast('الصلاحية دي بتتظبط من حساب مسؤول تاني.');return}
+  try{await api.updateDoc(api.doc(DB,'staff',uid),{supervisor:!!on});toast(on?'بقى مسؤول صيانة':'اتشالت صلاحية الصيانة');await loadTeam();render()}
+  catch(e){view.err=errMsg(e);render()}
+}
 async function setActive(uid,active){
   if(me&&uid===me.uid&&!active){toast('مش هينفع توقف الحساب اللي انت داخل بيه من هنا.');return}
   try{await api.updateDoc(api.doc(DB,'staff',uid),{active});toast(active?'اتفتح':'اتقفل');await loadTeam();render()}
@@ -654,11 +666,18 @@ async function saveEdit(){
 }
 
 /* ================= واجهة ================= */
+function roleLabel(){
+  if(!me)return '';
+  if(me.role==='admin')return ROLE_AR.admin||'مسؤول';
+  if(me.supervisor===true)return 'مسؤول صيانة';
+  return ROLE_AR[me.role]||'';
+}
 function navItems(){
   const admin=me&&me.role==='admin';
   const items=[['home','الحضور','◉']];
   if(admin)items.push(['day','اليوم','▦'],['team','الفريق','☷']);
-  else items.push(['history','سجلي','☰']);
+  if(isSup())items.push(['tasks','المهام','✓']);
+  if(!admin)items.push(['history','سجلي','☰']);
   items.push(['chat','الشات','✉'],['pay','المرتب','£'],['account','حسابي','☺']);
   return items;
 }
@@ -689,8 +708,12 @@ function homeBody(){
     <span class="pill ${pill}">${esc(status)}</span>
     <div style="margin-top:14px">${btn}</div>
     ${state==='done'?`<div class="muted" style="margin-top:8px">حضور ${inT} · انصراف ${outT}</div>`:''}
-    ${todayRow&&(todayRow.inLat!=null||todayRow.outLat!=null)?`<div class="muted" style="margin-top:6px">الموقع اتسجل وقت التسجيل · <a href="${mapsLink(todayRow.outLat!=null?todayRow.outLat:todayRow.inLat,todayRow.outLat!=null?todayRow.outLon:todayRow.inLon)}" target="_blank" rel="noopener">شوف على الخريطة</a></div>`:''}
+    ${todayRow&&todayRow.siteName?`<div class="muted" style="margin-top:6px">الموقع: <b>${esc(todayRow.siteName)}</b></div>`:''}
   </div>
+  ${myTasks.length?`<div class="card"><h2>مهامك النهاردة (${myTasks.length})</h2>
+    ${myTasks.map(taskRow).join('')}
+    <div class="muted" style="margin-top:8px">المهام بتيجي من مسؤول الصيانة، ونتيجتها بتتحفظ في تقرير الانصراف.</div>
+  </div>`:''}
   <div class="card">
     <h2>آخر أيامك</h2>
     ${hist.slice(0,6).map(r=>`<div class="item"><div class="g"><div class="n">${esc(dayLabel(r.day))}</div>
@@ -704,6 +727,7 @@ function historyBody(){
       <h2>تقاريري (${myReports.length})</h2>
       ${myReports.map(r=>`<div class="item" style="align-items:flex-start"><div class="g">
         <div class="n">${esc(dayLabel(r.day))}</div>
+        ${(r.tasks&&r.tasks.length)?`<div class="t">${r.tasks.map(t=>`${esc(t.title||'')} — <b style="color:${t.status==='done'?'var(--good)':t.status==='not'?'var(--bad)':'var(--muted)'}">${t.status==='done'?'خلصها':t.status==='not'?'ما خلصهاش':'مفيش نتيجة'}</b>${t.reason?' ('+esc(t.reason)+')':''}`).join('<br>')}</div>`:''}
         <div style="white-space:pre-wrap;word-break:break-word">${esc(r.text||'')}</div></div></div>`).join('')||'<div class="muted">مفيش تقارير لسه.</div>'}
     </div>`;
   }
@@ -727,6 +751,7 @@ function dayBody(){
       <div class="center muted" style="margin:8px 0">${esc(dayLabel(day))} · ${reportsDay.length} تقرير</div>
       ${reportsDay.map(r=>`<div class="item" style="align-items:flex-start"><div class="g">
         <div class="n">${esc(r.name||'')}</div>
+        ${(r.tasks&&r.tasks.length)?`<div class="t">${r.tasks.map(t=>`${esc(t.title||'')} — <b style="color:${t.status==='done'?'var(--good)':t.status==='not'?'var(--bad)':'var(--muted)'}">${t.status==='done'?'خلصها':t.status==='not'?'ما خلصهاش':'مفيش نتيجة'}</b>${t.reason?' ('+esc(t.reason)+')':''}`).join('<br>')}</div>`:''}
         <div style="white-space:pre-wrap;word-break:break-word">${esc(r.text||'')}</div></div></div>`).join('')||'<div class="muted">مفيش تقارير في اليوم ده.</div>'}
     </div>`;
   }
@@ -747,7 +772,7 @@ function dayBody(){
         <div class="n">${esc(t.name||'')}</div>
         <div class="t">${r?(inn?'حضور '+inn:'—')+' · '+(out?'انصراف '+out:'مفيش انصراف'):'<span class="pill bad">لم يسجل</span>'}
         ${r&&r.editNote?`<br><span class="muted">تعديل: ${esc(r.editNote)}</span>`:''}
-        ${r&&(r.inLat!=null||r.outLat!=null)?`<br><a class="muted" href="${mapsLink(r.outLat!=null?r.outLat:r.inLat,r.outLat!=null?r.outLon:r.inLon)}" target="_blank" rel="noopener">الموقع على الخريطة</a>`:''}</div></div>
+        ${r&&r.siteName?`<br><span class="muted">الموقع: ${esc(r.siteName)}</span>`:''}</div></div>
         <span class="pill">تعديل</span></div>`}).join('')||'<div class="muted">مفيش موظفين معتمدين لسه.</div>'}
   </div>`;
 }
@@ -847,6 +872,11 @@ function outSheet(){
   return `<div class="sheet" id="sheet"><div>
     <div class="row"><b style="flex:1">تسجيل الانصراف</b><button class="btn ghost sm" style="flex:0 0 70px" id="rclose">إلغاء</button></div>
     <div class="muted" style="margin-top:6px">اكتب عمل النهاردة قبل ما تسجل الانصراف. لو مفيش، تقدر تسجل بدون تقرير.</div>
+    ${myTasks.length?`<div style="margin-top:10px"><label style="margin-top:0">نتيجة مهامك</label>
+      ${myTasks.map(t=>`<div class="task"><div style="flex:1"><b>${esc(t.title||'')}</b></div>
+        <div class="tgl"><span class="${t.status==='done'?'on-done':''}" data-task="${esc(t.id)}" data-st="done">خلصتها</span><span class="${t.status==='not'?'on-not':''}" data-task="${esc(t.id)}" data-st="not">ما خلصتش</span></div></div>
+        ${t.status==='not'?`<input data-reason="${esc(t.id)}" placeholder="سبب عدم الإنجاز" value="${esc((view.taskReasons||{})[t.id]||t.reason||'')}">`:''}`).join('')}
+    </div>`:''}
     <label>عمل النهاردة</label>
     <textarea id="rtext" placeholder="مثال: صيانة ٣ وحدات تكييف في العميل الفلاني">${esc(view.reportDraft||'')}</textarea>
     <div style="margin-top:12px"><button class="btn good" id="rsave" ${view.busy?'disabled':''}>تسجيل الانصراف</button></div>
@@ -870,7 +900,10 @@ function empSheet(){
     <div style="margin-top:8px"><button class="btn ghost sm" id="esavetimes">حفظ المواعيد</button></div>
     ${self?`<div class="muted" style="margin-top:14px">ده حسابك إنت: تغيير الدور والقفل والحذف مش متاحين من هنا.</div>
     <div style="margin-top:8px"><button class="btn ghost sm" id="eresetdev">فصل الجهاز</button></div>`
-    :`<label style="margin-top:14px">الدور</label>
+    :`<label style="margin-top:14px">مسؤول الصيانة</label>
+    <button class="btn ${t.supervisor===true?'good':'ghost'} sm" id="esup">${t.supervisor===true?'مسؤول صيانة ✓':'خلّيه مسؤول صيانة'}</button>
+    <div class="muted" style="margin-top:4px">مسؤول الصيانة يضيف المواقع، ويوزّع المهام، ويتابع تقارير اليوم.</div>
+    <label style="margin-top:14px">الدور</label>
     <select id="erole">${['employee','payroll','admin'].map(r=>`<option value="${r}" ${t.role===r?'selected':''}>${ROLE_AR[r]}</option>`).join('')}</select>
     <div class="row" style="margin-top:8px">
       <button class="btn ghost sm" id="esaverole">حفظ الدور</button>
@@ -1063,10 +1096,11 @@ function render(){
     else if(view.tab==='history')body=historyBody();
     else if(view.tab==='day')body=dayBody();
     else if(view.tab==='team')body=teamBody();
+    else if(view.tab==='tasks')body=tasksBody();
     else if(view.tab==='chat')body=chatBody();
     else if(view.tab==='pay')body=payBody();
     else body=accountBody();
-    app.innerHTML=shell('مرتبات وعهد',me?(ROLE_AR[me.role]||''):'',body);
+    app.innerHTML=shell('مرتبات وعهد',roleLabel(),body);
   }else{
     app.innerHTML=`<div class="bar"><h1>مرتبات وعهد</h1><span class="sub">${me?esc(ROLE_AR[me.role]||''):''}</span></div>
       ${view.err?`<div class="err">${esc(view.err)}</div>`:''}${authBody()}`;
@@ -1074,6 +1108,8 @@ function render(){
   if(view.edit)app.insertAdjacentHTML('beforeend',editSheet());
   if(view.paysheet)app.insertAdjacentHTML('beforeend',paySheet());
   if(view.timesheet)app.insertAdjacentHTML('beforeend',timesSheet());
+  if(view.siteSheet)app.insertAdjacentHTML('beforeend',siteSheet());
+  if(view.assign)app.insertAdjacentHTML('beforeend',assignSheet());
   if(view.outSheet)app.insertAdjacentHTML('beforeend',outSheet());
   if(view.emp)app.insertAdjacentHTML('beforeend',empSheet());
   wire();
@@ -1110,6 +1146,32 @@ function wire(){
   on('#out','click',()=>doLogout());
   on('#retry','click',()=>{view.name='boot';view.err='';render();if(A&&A.currentUser)loadAccount(A.currentUser.uid);});
   on('#cin','click',()=>checkIn());
+  on('#sclose','click',()=>{view.siteSheet=false;render()});
+  on('#snosite','click',()=>doCheckIn(null));
+  document.querySelectorAll('[data-site]').forEach(el=>el.addEventListener('click',()=>{
+    const site=sites.find(x=>x.id===el.dataset.site)||null;doCheckIn(site);
+  }));
+  document.querySelectorAll('[data-task]').forEach(el=>el.addEventListener('click',()=>setTaskStatus(el.dataset.task,el.dataset.st)));
+  document.querySelectorAll('[data-reason]').forEach(el=>el.addEventListener('input',()=>{
+    view.taskReasons=view.taskReasons||{};view.taskReasons[el.dataset.reason]=el.value;
+  }));
+  document.querySelectorAll('[data-sup]').forEach(b=>b.addEventListener('click',async()=>{
+    view.supSeg=b.dataset.sup;
+    if(view.supSeg==='sites')await loadSites();
+    if(view.supSeg==='reports')await loadDayReports(cairoDay());
+    if(view.supSeg==='tasks')await loadDayTasks(cairoDay());
+    render();
+  }));
+  document.querySelectorAll('[data-assign]').forEach(b=>b.addEventListener('click',()=>openAssign(b.dataset.assign,b.dataset.name)));
+  document.querySelectorAll('[data-preset]').forEach(b=>b.addEventListener('click',()=>assignAdd(b.dataset.preset)));
+  document.querySelectorAll('[data-adraft]').forEach(b=>b.addEventListener('click',()=>{if(view.assign){view.assign.draft.splice(+b.dataset.adraft,1);render()}}));
+  document.querySelectorAll('[data-sitetog]').forEach(b=>b.addEventListener('click',()=>setSiteActive(b.dataset.sitetog,b.dataset.on==='1')));
+  on('#aadd','click',()=>{const el=$('#anew');assignAdd(el?el.value:'');});
+  on('#anew','keydown',e=>{if(e.key==='Enter'){e.preventDefault();assignAdd(e.target.value);}});
+  on('#asend','click',()=>assignSend());
+  on('#aclose','click',()=>{view.assign=null;render()});
+  on('#sitesave','click',()=>saveSite($('#sname')?$('#sname').value:'',$('#snote')?$('#snote').value:''));
+  on('#esup','click',()=>{if(view.emp){const t=team.find(x=>x.uid===view.emp.uid)||{};setSupervisor(view.emp.uid,t.supervisor!==true);}});
   on('#cout','click',()=>checkOut());
   on('#rsave','click',()=>doCheckOut($('#rtext')?$('#rtext').value:''));
   on('#rskip','click',()=>doCheckOut(''));
@@ -1131,6 +1193,7 @@ function wire(){
     if(view.tab==='history')await loadHistory();
     if(view.tab==='team')await loadTeam();
     if(view.tab==='day'){view.seg='main';await loadTeam();await loadDay(daySel||cairoDay());await loadDayReports(daySel||cairoDay())}
+    if(view.tab==='tasks'){view.supSeg='tasks';await loadTeam();await loadDay(cairoDay());await loadDayTasks(cairoDay());await loadDayReports(cairoDay());await loadSites()}
     if(view.tab==='history'){view.seg='main';await loadMyReports()}
     if(view.tab==='chat'){openChat();view.chatAuto=true}
     if(view.tab==='pay'){
@@ -1186,6 +1249,165 @@ function wire(){
       in:r.inAt?hm(r.inAt.toDate()):'',out:r.outAt?hm(r.outAt.toDate()):'',note:''};
     render();
   }));
+}
+
+
+/* ================= مواقع العمل والمهام ================= */
+function beep(){
+  try{
+    const C=window.AudioContext||window.webkitAudioContext;if(!C)return;
+    const ac=new C(),o=ac.createOscillator(),g=ac.createGain();
+    o.connect(g);g.connect(ac.destination);o.type='sine';o.frequency.value=880;
+    g.gain.setValueAtTime(0.0001,ac.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.25,ac.currentTime+0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001,ac.currentTime+0.35);
+    o.start();o.stop(ac.currentTime+0.36);
+    setTimeout(function(){try{ac.close()}catch(e){}},700);
+  }catch(e){}
+}
+function lastSiteId(){try{return localStorage.getItem('nrc-last-site')||''}catch(e){return ''}}
+function isSup(){return !!(me&&(me.supervisor===true||me.role==='admin'))}
+async function loadSites(){
+  try{
+    const s2=await api.getDocs(api.query(api.collection(DB,'sites'),api.limit(300)));
+    sites=s2.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'ar'));
+  }catch(e){sites=[]}
+}
+async function saveSite(name,note){
+  const n=String(name||'').trim();
+  if(n.length<2){toast('اكتب اسم الموقع');return}
+  try{
+    await api.setDoc(api.doc(api.collection(DB,'sites')),{name:n,note:String(note||'').trim(),active:true,createdAt:api.serverTimestamp(),createdBy:me.uid,createdByName:me.name||''});
+    await loadSites();toast('اتضاف الموقع');render();
+  }catch(e){view.err=errMsg(e);render()}
+}
+async function setSiteActive(id,on){
+  try{await api.updateDoc(api.doc(DB,'sites',id),{active:on});await loadSites();render()}
+  catch(e){view.err=errMsg(e);render()}
+}
+async function loadDayTasks(day){
+  try{
+    const s2=await api.getDocs(api.query(api.collection(DB,'tasks'),api.where('day','==',day),api.limit(400)));
+    dayTasks=s2.docs.map(d=>({id:d.id,...d.data()}));
+  }catch(e){dayTasks=[]}
+}
+function stopMyTasks(){if(tasksUnsub){try{tasksUnsub()}catch(e){}tasksUnsub=null}}
+function watchMyTasks(){
+  if(tasksUnsub||!me)return;
+  try{
+    const q=api.query(api.collection(DB,'tasks'),api.where('uid','==',me.uid),api.limit(300));
+    tasksUnsub=api.onSnapshot(q,s2=>{
+      const day=cairoDay();
+      const before=myTasks.length;
+      myTasks=s2.docs.map(d=>({id:d.id,...d.data()})).filter(t=>t.day===day)
+        .sort((a,b)=>(((a.at&&a.at.seconds)||0)-((b.at&&b.at.seconds)||0)));
+      const newest=myTasks.reduce((m,t)=>Math.max(m,(t.at&&t.at.seconds)?t.at.seconds*1000:0),0);
+      if(lastTaskAt&&newest>lastTaskAt&&myTasks.length>before){toast('وصلتك مهمة جديدة');beep()}
+      if(newest>lastTaskAt)lastTaskAt=newest;
+      if(view.name==='app'&&(view.tab==='home'||view.tab==='tasks'))render();
+    },()=>{tasksUnsub=null});
+  }catch(e){}
+}
+async function setTaskStatus(id,status){
+  try{
+    const reason=String((view.taskReasons||{})[id]||'').trim();
+    await api.updateDoc(api.doc(DB,'tasks',id),{status,reason,closedAt:api.serverTimestamp(),closedBy:me.uid});
+    const t=myTasks.find(x=>x.id===id);if(t){t.status=status;t.reason=reason}
+    render();
+  }catch(e){view.err=errMsg(e);render()}
+}
+function openAssign(uid,name){
+  const t=team.find(x=>x.uid===uid)||{};
+  view.assign={uid,name:String(name||t.name||''),day:cairoDay(),draft:[]};
+  render();
+}
+function assignAdd(title){
+  const v=String(title||'').trim();if(!v)return;
+  view.assign.draft.push(v);render();
+}
+async function assignSend(){
+  const a=view.assign;
+  if(!a||!a.draft.length){toast('ضيف مهمة واحدة على الأقل');return}
+  try{
+    await Promise.all(a.draft.map(title=>api.setDoc(api.doc(api.collection(DB,'tasks')),
+      {uid:a.uid,name:a.name,day:a.day,title,status:'new',reason:'',by:me.uid,byName:me.name||'',at:api.serverTimestamp()})));
+    toast('اتبعتت '+a.draft.length+' مهمة');
+    const day=a.day;view.assign=null;
+    await loadDayTasks(day);render();
+  }catch(e){view.err=errMsg(e);render()}
+}
+function siteSheet(){
+  const last=lastSiteId();
+  const act=sites.filter(x=>x.active!==false)
+    .slice().sort((a,b)=>((b.id===last?1:0)-(a.id===last?1:0)));
+  return `<div class="sheet" id="sheet"><div>
+    <div class="row"><b style="flex:1">تسجيل حضور</b><button class="btn ghost sm" style="flex:0 0 70px" id="sclose">إلغاء</button></div>
+    <div class="muted" style="margin-top:4px">اختار الموقع اللي انت فيه دلوقتي</div>
+    ${act.map(x=>`<div class="sitepick" data-site="${esc(x.id)}"><span class="dot"></span><div style="flex:1"><b>${esc(x.name||'')}</b>${x.note?`<div class="muted">${esc(x.note)}</div>`:''}</div>${x.id===last?'<span class="pill">آخر مرة</span>':''}</div>`).join('')
+      ||'<div class="muted" style="margin-top:10px">مفيش مواقع متسجلة لسه. كلّم مسؤول الصيانة يضيفها.</div>'}
+    ${act.length?'<div class="muted" style="margin-top:10px">مش لاقي موقعك؟ كلّم مسؤول الصيانة يضيفه.</div>'
+      :'<div style="margin-top:12px"><button class="btn ghost" id="snosite">تسجيل بدون موقع</button></div>'}
+  </div></div>`;
+}
+function assignSheet(){
+  const a=view.assign;if(!a)return '';
+  return `<div class="sheet" id="sheet"><div>
+    <div class="row"><b style="flex:1">مهام ${esc(a.name||'')}</b><button class="btn ghost sm" style="flex:0 0 70px" id="aclose">إغلاق</button></div>
+    <div class="muted">${esc(dayLabel(a.day))}</div>
+    <label style="margin-top:10px">مهام جاهزة — دوسة واحدة</label>
+    <div>${PRESETS.map(x=>`<span class="chip" data-preset="${esc(x)}">${esc(x)}</span>`).join('')}</div>
+    <label style="margin-top:12px">أو اكتب مهمة</label>
+    <div class="row"><input id="anew" placeholder="مثال: إصلاح تسريب وحدة 3"><button class="btn sm" style="flex:0 0 60px" id="aadd">+</button></div>
+    <div style="margin-top:12px">${a.draft.map((x,i)=>`<div class="task"><div style="flex:1"><b>${esc(x)}</b></div><button class="btn ghost sm" style="flex:0 0 56px" data-adraft="${i}">مسح</button></div>`).join('')||'<div class="muted">مفيش مهام مضافة.</div>'}</div>
+    <div style="margin-top:12px"><button class="btn good" id="asend">إرسال للعامل</button></div>
+    <div class="muted" style="margin-top:6px">العامل بيشوفها على طول لو التطبيق مفتوح، وأقصى تأخير ربع ساعة لو مقفول.</div>
+  </div></div>`;
+}
+function taskRow(t){
+  return `<div class="task"><div style="flex:1"><b>${esc(t.title||'')}</b>${t.status==='not'&&t.reason?`<div class="muted">${esc(t.reason)}</div>`:''}</div>
+    <div class="tgl"><span class="${t.status==='done'?'on-done':''}" data-task="${esc(t.id)}" data-st="done">خلصتها</span><span class="${t.status==='not'?'on-not':''}" data-task="${esc(t.id)}" data-st="not">ما خلصتش</span></div></div>`;
+}
+function tasksBody(){
+  const day=cairoDay();
+  const seg=view.supSeg||'tasks';
+  const bar=`<div class="row" style="margin:0 0 10px">
+    <button class="btn ${seg==='tasks'?'':'ghost'} sm" data-sup="tasks">مهام اليوم</button>
+    <button class="btn ${seg==='reports'?'':'ghost'} sm" data-sup="reports">تقارير اليوم</button>
+    <button class="btn ${seg==='sites'?'':'ghost'} sm" data-sup="sites">المواقع</button>
+  </div>`;
+  if(seg==='sites'){
+    return `<div class="card">${bar}
+      <h2>المواقع (${sites.filter(x=>x.active!==false).length})</h2>
+      ${sites.map(x=>`<div class="item"><div class="g"><div class="n">${esc(x.name||'')}${x.active===false?' <span class="pill bad">موقوف</span>':''}</div>
+        <div class="t">${esc(x.note||'')}</div></div>
+        <button class="btn ghost sm" style="flex:0 0 84px" data-sitetog="${esc(x.id)}" data-on="${x.active===false?'1':'0'}">${x.active===false?'تشغيل':'إيقاف'}</button></div>`).join('')
+        ||'<div class="muted">مفيش مواقع لسه. ضيف أول موقع من تحت.</div>'}
+      <label style="margin-top:14px">اسم الموقع</label><input id="sname" placeholder="مثال: مصنع العاشر">
+      <label>ملاحظة (اختياري)</label><input id="snote" placeholder="مثال: قطاع ب — بوابة 2">
+      <div style="margin-top:10px"><button class="btn good sm" id="sitesave">إضافة موقع</button></div>
+    </div>`;
+  }
+  if(seg==='reports'){
+    return `<div class="card">${bar}
+      <div class="center muted" style="margin:8px 0">${esc(dayLabel(day))} · ${reportsDay.length} تقرير</div>
+      ${reportsDay.map(r=>`<div class="item" style="align-items:flex-start"><div class="g">
+        <div class="n">${esc(r.name||'')}</div>
+        ${(r.tasks&&r.tasks.length)?`<div class="t">${r.tasks.map(t=>`${esc(t.title||'')} — <b style="color:${t.status==='done'?'var(--good)':t.status==='not'?'var(--bad)':'var(--muted)'}">${t.status==='done'?'خلصها':t.status==='not'?'ما خلصهاش':'مفيش نتيجة'}</b>${t.reason?' ('+esc(t.reason)+')':''}`).join('<br>')}</div>`:''}
+        <div style="white-space:pre-wrap;word-break:break-word">${esc(r.text||'')}</div></div></div>`).join('')
+        ||'<div class="muted">مفيش تقارير النهاردة.</div>'}
+    </div>`;
+  }
+  const rows=dayRows.filter(r=>r.inAt);
+  const byUid={};dayTasks.forEach(t=>{(byUid[t.uid]=byUid[t.uid]||[]).push(t)});
+  return `<div class="card">${bar}
+    <h2>حضور النهاردة (${rows.length})</h2>
+    <div class="muted">اللي لسه من غير مهام بيظهر بالأحمر.</div>
+    ${rows.map(r=>{const ts=byUid[r.uid]||[];const open=ts.filter(t=>t.status==='new').length;
+      return `<div class="item"><div class="g"><div class="n">${esc(r.name||'')}</div>
+        <div class="t">${esc(r.siteName||'بدون موقع')} · ${r.inAt?fmtTime(r.inAt):''} · ${ts.length?ts.length+' مهام'+(open?' ('+open+' لسه)':''):'<span class="pill bad">مفيش مهام</span>'}</div></div>
+        <button class="btn ghost sm" style="flex:0 0 96px" data-assign="${esc(r.uid)}" data-name="${esc(r.name||'')}">${ts.length?'تعديل':'توزيع مهام'}</button></div>`}).join('')
+      ||'<div class="muted">محدش سجل حضور النهاردة لسه.</div>'}
+  </div>`;
 }
 
 /* ================= بدء ================= */
