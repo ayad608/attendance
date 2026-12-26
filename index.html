@@ -96,7 +96,7 @@ const ROLE_AR={admin:'مسؤول',payroll:'مسؤول المرتبات',employee
 let A=null,DB=null,api=null;
 let me=null, myReq=null, todayRow=null, hist=[], team=[], pending=[], dayRows=[], daySel=null;
 let payAll={}, myPay=null, myAdv=[], myMonths=[], payMonths=[], payAdv=[];
-let custodyAll=[], myCustody=[];
+let custodyAll=[], myCustody=[], custodyExp=[];
 let MOD=null;
 let chatMsgs=[], chatUnsub=null;
 let lastRem='';
@@ -302,19 +302,49 @@ async function loadPaySel(uid){
   }catch(e){payAdv=[]}
 }
 async function loadCustody(){
-  custodyAll=[];
+  custodyAll=[];custodyExp=[];
   try{
     const s=await api.getDocs(api.collection(DB,'custody'));
     custodyAll=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
   }catch(e){custodyAll=[]}
+  try{
+    const s=await api.getDocs(api.collection(DB,'custody_expenses'));
+    custodyExp=s.docs.map(d=>({id:d.id,...d.data()}));
+  }catch(e){custodyExp=[]}
 }
 async function loadMyCustody(){
-  myCustody=[];
+  myCustody=[];custodyExp=[];
   if(!me)return;
   try{
     const s=await api.getDocs(api.query(api.collection(DB,'custody'),api.where('uid','==',me.uid),api.limit(100)));
     myCustody=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
   }catch(e){myCustody=[]}
+  try{
+    const s=await api.getDocs(api.query(api.collection(DB,'custody_expenses'),api.where('uid','==',me.uid),api.limit(200)));
+    custodyExp=s.docs.map(d=>({id:d.id,...d.data()}));
+  }catch(e){custodyExp=[]}
+}
+/* العهدة: القيمة اللي مع الموظف ناقص المصاريف اللي سجلها، والمتبقي بيفضل «غير مسوى»
+   لحد ما مسؤول الخزنة يحدد: خصم من المرتب، سلفة، ولا مشتريات. */
+const CU_SETTLE={salary:'خصم من المرتب',advance:'سلفة',purchase:'مشتريات'};
+function cuExpFor(cid){return (custodyExp||[]).filter(e=>e&&e.custodyId===cid)}
+function cuSpent(cid){return cuExpFor(cid).reduce((a,e)=>a+(Number(e.amount)||0),0)}
+function cuRemain(c){return Math.max(0,(Number(c&&c.amount)||0)-cuSpent(c&&c.id))}
+function cuRemainTotal(list){return (list||[]).filter(c=>!String(c.settle||'')).reduce((a,c)=>a+cuRemain(c),0)}
+function cuDay(d){const p=String(d||'').split('-');return p.length===3?((+p[2])+'/'+(+p[1])+'/'+p[0]):String(d||'')}
+function cuStateTxt(c){const k=String((c&&c.settle)||'');return CU_SETTLE[k]?CU_SETTLE[k]:(cuRemain(c)>0?'غير مسوى':'')}
+async function addCustodyExpense(cid,amount,desc,date){
+  const c=myCustody.find(x=>x.id===cid)||{};
+  const amt=Number(amount);
+  if(!(amt>0)){toast('اكتب مبلغ صحيح');return}
+  if(String((c.settle||''))){toast('العهدة دي اتسوت خلاص');return}
+  const rm=cuRemain(c);
+  if(amt>rm+0.001){toast('المبلغ أكبر من المتبقي ('+money(rm)+')');return}
+  try{
+    await api.setDoc(api.doc(api.collection(DB,'custody_expenses')),{custodyId:cid,uid:me.uid,amount:amt,desc:String(desc||'').trim(),date:date||cairoDay(),by:me.uid,byName:me.name||'',at:api.serverTimestamp()});
+    view.cusSheet=null;toast('اتسجل المصروف');
+    await loadMyCustody();render();
+  }catch(e){view.err=errMsg(e);render()}
 }
 async function addCustody(uid,item,qty,amount,note,date){
   const emp=(team.find(x=>x.uid===uid)||{});
@@ -326,10 +356,10 @@ async function addCustody(uid,item,qty,amount,note,date){
   try{
     const ref=api.doc(api.collection(DB,'custody'));
     const cid=ref.id;
-    await api.setDoc(ref,{uid,name:emp.name||'',item:String(item).trim(),qty:Number(qty)||1,amount:amt,date:d,note:String(note||'').trim(),returned:'',by:me.uid,byName:me.name||'',at:api.serverTimestamp(),cashId:cid});
+    await api.setDoc(ref,{uid,name:emp.name||'',item:String(item).trim(),qty:Number(qty)||1,amount:amt,date:d,note:String(note||'').trim(),returned:'',settle:'',by:me.uid,byName:me.name||'',at:api.serverTimestamp(),cashId:cid});
     if(amt>0){
       try{
-        await api.setDoc(api.doc(DB,'cash',cid),{id:cid,date:d,type:'out',amount:amt,desc:'عهدة: '+String(item).trim()+(emp.name?' — '+emp.name:''),customerId:'',cat:'عهد',by:me.uid,byName:me.name||'',at:Date.now()});
+        await api.setDoc(api.doc(DB,'cash',cid),{id:cid,date:d,type:'out',amount:amt,desc:'عهدة: '+String(item).trim()+(emp.name?' — '+emp.name:''),customerId:'',cat:'عهد',cashId:cid,by:me.uid,byName:me.name||'',at:Date.now()});
       }catch(e2){toast('العهدة اتسجلت، بس ماقدرناش نكتبها في الخزينة')}
     }
     toast('اتسجلت العهدة');
@@ -386,12 +416,17 @@ function custodyCardAdmin(){
   const list=team.filter(t=>t.active!==false&&t.removed!==true)
     .concat(dayRows.filter(r=>!inTeam.has(r.uid)).map(r=>({uid:r.uid,name:r.name||'',ghost:true})));
   const open=custodyAll.filter(c=>!c.returned);
+  const pend=custodyAll.filter(c=>!String(c.settle||'')&&cuRemain(c)>0);
   return `<div class="card"><h2>العهد (${custodyAll.length})</h2>
-    <div class="muted">أي عهدة ليها قيمة بتتسجل تلقائي في خزينة البرنامج الأساسي كحركة خروج.</div>
-    ${custodyAll.slice(0,20).map(c=>`<div class="item"><div class="g">
+    <div class="muted">العهدة بتتسجل من البرنامج الأساسي وبتنزل على حساب الموظف هنا. الموظف بيسجل مصاريفه، والمتبقي بيفضل «غير مسوى» لحد ما مسؤول الخزنة يحدده.</div>
+    ${pend.length?`<div class="item"><div class="g"><div class="n">غير مسوى (${pend.length})</div><div class="t">مستني قرار مسؤول الخزنة</div></div><b>${money(cuRemainTotal(pend))}</b></div>`:''}
+    ${custodyAll.slice(0,20).map(c=>{const amt=Number(c.amount)||0,sp=cuSpent(c.id),rm=cuRemain(c),ex=cuExpFor(c.id),st=cuStateTxt(c);
+      return `<div class="item"><div class="g">
       <div class="n">${esc(c.item||'')} — ${esc(c.name||'')}</div>
-      <div class="t">${money(c.amount)} · ${esc(c.date||'')}${c.returned?' · <span class="pill good">اتسلمت '+esc(c.returned)+'</span>':' · <span class="pill warn">مستحقة</span>'}</div></div>
-      ${c.returned?'':`<button class="btn ghost sm" style="flex:0 0 70px" data-ret="${esc(c.id)}">استلام</button>`}</div>`).join('')||'<div class="muted">مفيش عهد مسجلة.</div>'}
+      <div class="t">${money(amt)} · ${cuDay(c.date)}${c.returned?' · اتسلمت '+cuDay(c.returned):' · <span class="pill warn">مستحقة</span>'}</div>
+      ${amt>0?`<div class="t">صرف ${money(sp)} · متبقي <b>${money(rm)}</b>${st?' · <span class="pill">'+esc(st)+'</span>':''}</div>`:''}
+      ${ex.length?`<div class="t">${ex.slice(-4).map(e=>esc(e.desc||'مصروف')+' '+money(e.amount)).join(' · ')}</div>`:''}</div>
+      ${c.returned?'':`<button class="btn ghost sm" style="flex:0 0 70px" data-ret="${esc(c.id)}">استلام</button>`}</div>`}).join('')||'<div class="muted">مفيش عهد مسجلة.</div>'}
     <h2 style="margin-top:16px">عهدة جديدة (${open.length} مستحقة)</h2>
     <label>الموظف</label>
     <select id="cu">${list.map(t=>`<option value="${esc(t.uid)}">${esc(t.name||'')}</option>`).join('')}</select>
@@ -404,10 +439,32 @@ function custodyCardAdmin(){
   </div>`;
 }
 function custodyCardMine(){
+  const rem=cuRemainTotal(myCustody);
   return `<div class="card"><h2>عهدي (${myCustody.length})</h2>
-    ${myCustody.slice(0,20).map(c=>`<div class="item"><div class="g"><div class="n">${esc(c.item||'')}</div>
-      <div class="t">${money(c.amount)} · ${esc(c.date||'')}${c.returned?' · <span class="pill good">اتسلمت '+esc(c.returned)+'</span>':' · <span class="pill warn">مستحقة</span>'}</div></div></div>`).join('')||'<div class="muted">مفيش عهد عليك.</div>'}
+    <div class="muted">اللي معاك من الشركة. لو صرفت منها حاجة سجّلها من هنا — والمتبقي بيفضل معلّق لحد ما مسؤول الخزنة يحدد.</div>
+    ${myCustody.length?`<div class="item"><div class="g"><div class="n">المتبقي معاك</div><div class="t">${money(rem)}</div></div></div>`:''}
+    ${myCustody.slice(0,20).map(c=>{const amt=Number(c.amount)||0,sp=cuSpent(c.id),rm=cuRemain(c),ex=cuExpFor(c.id),st=cuStateTxt(c);
+      return `<div class="item"><div class="g"><div class="n">${esc(c.item||'')}</div>
+      <div class="t">${money(amt)} · ${cuDay(c.date)}${c.returned?' · اتسلمت '+cuDay(c.returned):''}</div>
+      ${amt>0?`<div class="t">${sp>0?'صرفت '+money(sp)+' · ':''}المتبقي <b>${money(rm)}</b></div>`:''}
+      ${st?`<div class="t"><span class="pill ${String(c.settle||'')?'good':'warn'}">${esc(st)}</span></div>`:''}
+      ${ex.length?`<div class="t">${ex.slice(-6).map(e=>esc(e.desc||'مصروف')+' '+money(e.amount)+' · '+cuDay(e.date)).join('<br>')}</div>`:''}</div>
+      ${(amt>0&&!String(c.settle||'')&&rm>0)?`<button class="btn ghost sm" style="flex:0 0 98px;align-self:flex-start;min-height:36px;height:36px;white-space:nowrap;font-size:13px;padding:0 8px" data-cuexp="${esc(c.id)}">+ مصروف</button>`:''}</div>`}).join('')||'<div class="muted">مفيش عهد عليك.</div>'}
   </div>`;
+}
+function custodySheet(){
+  const s=view.cusSheet;if(!s)return '';
+  const c=myCustody.find(x=>x.id===s.id)||{};
+  const rm=cuRemain(c);
+  return `<div class="sheet" id="sheet"><div>
+    <div class="row"><b style="flex:1">${esc(c.item||'عهدة')}</b><button class="btn ghost sm" style="flex:0 0 70px" id="cuclose">إغلاق</button></div>
+    <div class="muted">المتبقي معاك: ${money(rm)}</div>
+    <label>المبلغ اللي صرفته</label><input id="ceamt" type="number" inputmode="decimal" placeholder="مثال 150">
+    <label>صرفته في إيه</label><input id="cedesc" placeholder="مثال: بنزين / خامات">
+    <label>التاريخ</label><input id="ceday" type="date" value="${cairoDay()}">
+    <div style="margin-top:10px"><button class="btn good sm" id="cesave">تسجيل المصروف</button></div>
+    <div class="muted center" style="margin-top:8px">بيتسجل باسمك، ومحدش يقدر يعدله بعد كده.</div>
+  </div></div>`;
 }
 async function saveSalary(uid,base){
   const t=team.find(x=>x.uid===uid)||{};
@@ -996,6 +1053,7 @@ function paySheet(){
   const p=payAll[s.uid]||{};
   const base=p.base!=null?p.base:'';
   const advTotal=payAdv.reduce((a,x)=>a+(Number(x.amount)||0),0);
+  const cus=custodyAll.filter(c=>c.uid===s.uid);
   return `<div class="sheet" id="sheet"><div>
     <div class="row"><b style="flex:1">${esc(s.name||'')}</b><button class="btn ghost sm" style="flex:0 0 70px" id="pclose">إغلاق</button></div>
     <label>المرتب الأساسي في الشهر</label>
@@ -1009,6 +1067,12 @@ function paySheet(){
     <div style="margin-top:8px"><button class="btn sm" id="asave">تسجيل السلفة</button></div>
     <h2 style="margin-top:18px">شهور مسجلة (${payMonths.length})</h2>
     ${payMonths.map(m=>`<div class="item"><div class="g"><div class="n">${esc(ymLabel(m.ym||m.id))} — صافي ${money(m.net)}</div><div class="t">أساسي ${money(m.base)} · سلف ${money(m.adv)} · خصم ${money(m.ded)} · إضافي ${money(m.bonus)}</div>${m.note?`<div class="t">${esc(m.note)}</div>`:''}</div></div>`).join('')||'<div class="muted">مفيش شهور مسجلة.</div>'}
+    <h2 style="margin-top:18px">العهد (${cus.length})</h2>
+    ${cus.length?cus.map(c=>{const amt=Number(c.amount)||0,sp=cuSpent(c.id),rm=cuRemain(c),st=cuStateTxt(c);
+      return `<div class="item"><div class="g"><div class="n">${esc(c.item||'')}</div>
+        <div class="t">${money(amt)} · ${cuDay(c.date)} · صرف ${money(sp)} · متبقي <b>${money(rm)}</b>${st?' · <span class="pill">'+esc(st)+'</span>':''}</div></div>
+        ${(rm>0&&String(c.settle||'')==='salary')?`<button class="btn ghost sm" style="flex:0 0 120px;align-self:flex-start;min-height:36px;height:36px;white-space:nowrap;font-size:13px;padding:0 8px" data-cuded="${esc(c.id)}">خصم في الشهر</button>`:''}
+        ${(rm>0&&String(c.settle||'')==='advance')?`<button class="btn ghost sm" style="flex:0 0 120px;align-self:flex-start;min-height:36px;height:36px;white-space:nowrap;font-size:13px;padding:0 8px" data-cuadv="${esc(c.id)}">تسجيل سلفة</button>`:''}</div>`}).join(''):'<div class="muted">مفيش عهد على الموظف.</div>'}
     <h2 style="margin-top:18px">شهر جديد</h2>
     <label>الشهر</label><input id="mym" type="month" value="${ymNow()}">
     <div class="row"><div><label>أساسي</label><input id="mbase" type="number" inputmode="decimal" value="${esc(base)}"></div>
@@ -1107,6 +1171,7 @@ function render(){
   }
   if(view.edit)app.insertAdjacentHTML('beforeend',editSheet());
   if(view.paysheet)app.insertAdjacentHTML('beforeend',paySheet());
+  if(view.cusSheet)app.insertAdjacentHTML('beforeend',custodySheet());
   if(view.timesheet)app.insertAdjacentHTML('beforeend',timesSheet());
   if(view.siteSheet)app.insertAdjacentHTML('beforeend',siteSheet());
   if(view.assign)app.insertAdjacentHTML('beforeend',assignSheet());
@@ -1207,6 +1272,21 @@ function wire(){
   on('#cmsg','input',e=>{view.chatDraft=e.target.value});
   on('#cmsg','keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){sendChat(e.target.value)}});
   on('#pclose','click',()=>{view.paysheet=null;payMonths=[];payAdv=[];render()});
+  on('#cuclose','click',()=>{view.cusSheet=null;render()});
+  on('#cesave','click',()=>{if(view.cusSheet)addCustodyExpense(view.cusSheet.id,$('#ceamt').value,$('#cedesc').value,$('#ceday').value)});
+  document.querySelectorAll('[data-cuexp]').forEach(b=>b.addEventListener('click',()=>{view.cusSheet={id:b.dataset.cuexp};render()}));
+  document.querySelectorAll('[data-cuded]').forEach(b=>b.addEventListener('click',()=>{
+    const c=custodyAll.find(x=>x.id===b.dataset.cuded);if(!c)return;
+    const el=$('#mded');if(el)el.value=String(cuRemain(c));
+    const mn=$('#mnote');if(mn&&!mn.value)mn.value='خصم عهدة: '+(c.item||'');
+    toast('المبلغ اتحط في خانة الخصم — راجع واضغط حفظ الشهر');
+  }));
+  document.querySelectorAll('[data-cuadv]').forEach(b=>b.addEventListener('click',()=>{
+    const c=custodyAll.find(x=>x.id===b.dataset.cuadv);if(!c)return;
+    const el=$('#aamt');if(el)el.value=String(cuRemain(c));
+    const nt=$('#anote');if(nt&&!nt.value)nt.value='عهدة: '+(c.item||'');
+    toast('المبلغ اتحط في خانة السلفة — راجع واضغط تسجيل السلفة');
+  }));
   on('#csave','click',()=>addCustody($('#cu')?$('#cu').value:'',$('#ci')?$('#ci').value:'',$('#cq')?$('#cq').value:'',$('#ca')?$('#ca').value:'',$('#cn')?$('#cn').value:'',$('#cd')?$('#cd').value:''));
   on('#ncreate','click',()=>createAccount($('#nu')?$('#nu').value:'',$('#nn')?$('#nn').value:'',$('#np')?$('#np').value:'',$('#nr')?$('#nr').value:'employee'));
   document.querySelectorAll('[data-ret]').forEach(b=>b.addEventListener('click',()=>markReturned(b.dataset.ret)));
