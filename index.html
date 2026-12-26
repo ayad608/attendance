@@ -101,7 +101,7 @@ let MOD=null;
 let chatMsgs=[], chatUnsub=null;
 let lastRem='';
 let reportsDay=[], myReports=[], repBusy=false;
-let sites=[], myTasks=[], dayTasks=[], tasksUnsub=null, lastTaskAt=0;
+let sites=[], myTasks=[], dayTasks=[], tasksUnsub=null, lastTaskAt=0, sitesErr='', tasksErr='';
 const PRESETS=['صيانة دورية','تغيير فلتر','قياس ضغط','زيارة موقع','استلام قطع غيار','تسليم تقرير'];
 let empCounts=null;
 let view={name:'boot',err:'',tab:'home',busy:false,edit:null,paysheet:null,timesheet:null,chatDraft:'',chatAuto:false,seg:'main',outSheet:false,reportDraft:'',siteSheet:false,assign:null,supSeg:'tasks',taskReasons:{}};
@@ -1268,10 +1268,14 @@ function beep(){
 function lastSiteId(){try{return localStorage.getItem('nrc-last-site')||''}catch(e){return ''}}
 function isSup(){return !!(me&&(me.supervisor===true||me.role==='admin'))}
 async function loadSites(){
+  sitesErr='';
   try{
     const s2=await api.getDocs(api.query(api.collection(DB,'sites'),api.limit(300)));
     sites=s2.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'ar'));
-  }catch(e){sites=[]}
+  }catch(e){
+    sites=[];
+    if(String((e&&e.code)||'').includes('permission-denied'))sitesErr='denied';
+  }
 }
 async function saveSite(name,note){
   const n=String(name||'').trim();
@@ -1286,10 +1290,14 @@ async function setSiteActive(id,on){
   catch(e){view.err=errMsg(e);render()}
 }
 async function loadDayTasks(day){
+  tasksErr='';
   try{
     const s2=await api.getDocs(api.query(api.collection(DB,'tasks'),api.where('day','==',day),api.limit(400)));
     dayTasks=s2.docs.map(d=>({id:d.id,...d.data()}));
-  }catch(e){dayTasks=[]}
+  }catch(e){
+    dayTasks=[];
+    if(String((e&&e.code)||'').includes('permission-denied'))tasksErr='denied';
+  }
 }
 function stopMyTasks(){if(tasksUnsub){try{tasksUnsub()}catch(e){}tasksUnsub=null}}
 function watchMyTasks(){
@@ -1343,6 +1351,7 @@ function siteSheet(){
   return `<div class="sheet" id="sheet"><div>
     <div class="row"><b style="flex:1">تسجيل حضور</b><button class="btn ghost sm" style="flex:0 0 70px" id="sclose">إلغاء</button></div>
     <div class="muted" style="margin-top:4px">اختار الموقع اللي انت فيه دلوقتي</div>
+    ${sitesErr?`<div class="err" style="margin-top:10px">مش قادر أقرا قايمة المواقع. قواعد فايربيز لسه مش متحدّثة للمواقع. تقدر تسجل من غير موقع.</div>`:''}
     ${act.map(x=>`<div class="sitepick" data-site="${esc(x.id)}"><span class="dot"></span><div style="flex:1"><b>${esc(x.name||'')}</b>${x.note?`<div class="muted">${esc(x.note)}</div>`:''}</div>${x.id===last?'<span class="pill">آخر مرة</span>':''}</div>`).join('')
       ||'<div class="muted" style="margin-top:10px">مفيش مواقع متسجلة لسه. كلّم مسؤول الصيانة يضيفها.</div>'}
     ${act.length?'<div class="muted" style="margin-top:10px">مش لاقي موقعك؟ كلّم مسؤول الصيانة يضيفه.</div>'
@@ -1377,6 +1386,7 @@ function tasksBody(){
   </div>`;
   if(seg==='sites'){
     return `<div class="card">${bar}
+      ${sitesErr?`<div class="err" style="margin:0 0 10px">السيرفر رفض قراءة المواقع. قواعد فايربيز لسه مش متحدّثة للمواقع.</div>`:''}
       <h2>المواقع (${sites.filter(x=>x.active!==false).length})</h2>
       ${sites.map(x=>`<div class="item"><div class="g"><div class="n">${esc(x.name||'')}${x.active===false?' <span class="pill bad">موقوف</span>':''}</div>
         <div class="t">${esc(x.note||'')}</div></div>
@@ -1400,6 +1410,7 @@ function tasksBody(){
   const rows=dayRows.filter(r=>r.inAt);
   const byUid={};dayTasks.forEach(t=>{(byUid[t.uid]=byUid[t.uid]||[]).push(t)});
   return `<div class="card">${bar}
+    ${tasksErr?`<div class="err" style="margin:0 0 10px">السيرفر رفض قراءة مهام اليوم. قواعد فايربيز لسه مش متحدّثة للمهام، فلازم تتحدّث الأول.</div>`:''}
     <h2>حضور النهاردة (${rows.length})</h2>
     <div class="muted">اللي لسه من غير مهام بيظهر بالأحمر.</div>
     ${rows.map(r=>{const ts=byUid[r.uid]||[];const open=ts.filter(t=>t.status==='new').length;
