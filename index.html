@@ -332,6 +332,16 @@ function cuSpent(cid){return cuExpFor(cid).reduce((a,e)=>a+(Number(e.amount)||0)
 function cuRemain(c){return Math.max(0,(Number(c&&c.amount)||0)-cuSpent(c&&c.id))}
 function cuRemainTotal(list){return (list||[]).filter(c=>!String(c.settle||'')).reduce((a,c)=>a+cuRemain(c),0)}
 function cuDay(d){const p=String(d||'').split('-');return p.length===3?((+p[2])+'/'+(+p[1])+'/'+p[0]):String(d||'')}
+const CU_DEFAULT_CATS=['خامات','العدد','بنزين','اعاشة'];
+function cuCats(c){
+  const own=(c&&Array.isArray(c.cats))?c.cats.filter(Boolean):[];
+  if(own.length)return own;
+  const pool=((custodyAll&&custodyAll.length)?custodyAll:myCustody)||[];
+  const withCats=pool.filter(x=>Array.isArray(x.cats)&&x.cats.length).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
+  if(withCats.length)return withCats[0].cats.filter(Boolean);
+  return CU_DEFAULT_CATS.slice();
+}
+function cuExpLabel(e){const c=String((e&&e.cat)||''),d=String((e&&e.desc)||'');if(c&&d)return esc(c)+' — '+esc(d);return esc(c||d||'مصروف')}
 function cuMoreNote(hidden){return hidden>0?`<div class="t"><span class="muted">+${NF.format(hidden)} مصروف قبل كده</span></div>`:''}
 function cuStateTxt(c){const k=String((c&&c.settle)||'');return CU_SETTLE[k]?CU_SETTLE[k]:(cuRemain(c)>0?'غير مسوى':'')}
 function cuSettleRow(c){
@@ -350,16 +360,19 @@ async function settleCustody(id,k){
     await loadCustody();render();
   }catch(e){view.err=errMsg(e);render()}
 }
-async function addCustodyExpense(cid,amount,desc,date){
+async function addCustodyExpense(cid,amount,cat,desc,date){
   const c=myCustody.find(x=>x.id===cid)||{};
   const amt=Number(amount);
+  const k=String(cat||'').trim();
+  if(!k){toast('اختار البند الأول');return}
   if(!(amt>0)){toast('اكتب مبلغ صحيح');return}
   if(String((c.settle||''))){toast('العهدة دي اتسوت خلاص');return}
   const rm=cuRemain(c);
   if(amt>rm+0.001){toast('المبلغ أكبر من المتبقي ('+money(rm)+')');return}
   try{
-    await api.setDoc(api.doc(api.collection(DB,'custody_expenses')),{custodyId:cid,uid:me.uid,amount:amt,desc:String(desc||'').trim(),date:date||cairoDay(),by:me.uid,byName:me.name||'',at:api.serverTimestamp()});
-    view.cusSheet=null;toast('اتسجل المصروف');
+    await api.setDoc(api.doc(api.collection(DB,'custody_expenses')),{custodyId:cid,uid:me.uid,cat:k,amount:amt,desc:String(desc||'').trim(),date:date||cairoDay(),by:me.uid,byName:me.name||'',at:api.serverTimestamp()});
+    view.cusSheet=null;view.cusAmt='';view.cusDesc='';view.cusCat='';view.cusCatText='';
+    toast('اتسجل المصروف');
     await loadMyCustody();render();
   }catch(e){view.err=errMsg(e);render()}
 }
@@ -418,7 +431,7 @@ function custodyCardAdmin(){
       <div class="n">${esc(c.item||'')} — ${esc(c.name||'')}</div>
       <div class="t">${money(amt)} · ${cuDay(c.date)}${c.returned?' · اتسلمت '+cuDay(c.returned):' · <span class="pill warn">مستحقة</span>'}</div>
       ${amt>0?`<div class="t">صرف ${money(sp)} · متبقي <b>${money(rm)}</b>${st?' · <span class="pill">'+esc(st)+'</span>':''}</div>`:''}
-      ${ex.length?cuMoreNote(ex.length-4)+`<div class="t">${ex.slice(-4).map(e=>esc(e.desc||'مصروف')+' '+money(e.amount)).join(' · ')}</div>`:''}</div>
+      ${ex.length?cuMoreNote(ex.length-4)+`<div class="t">${ex.slice(-4).map(e=>cuExpLabel(e)+' '+money(e.amount)).join(' · ')}</div>`:''}</div>
       ${c.returned?'':`<button class="btn ghost sm" style="flex:0 0 70px" data-ret="${esc(c.id)}">استلام</button>`}</div>${cuSettleRow(c)}`}).join('')||'<div class="muted">مفيش عهد مسجلة.</div>'}
   </div>`;
 }
@@ -432,7 +445,7 @@ function custodyCardMine(){
       <div class="t">${money(amt)} · ${cuDay(c.date)}${c.returned?' · اتسلمت '+cuDay(c.returned):''}</div>
       ${amt>0?`<div class="t">${sp>0?'صرفت '+money(sp)+' · ':''}المتبقي <b>${money(rm)}</b></div>`:''}
       ${st?`<div class="t"><span class="pill ${String(c.settle||'')?'good':'warn'}">${esc(st)}</span></div>`:''}
-      ${ex.length?cuMoreNote(ex.length-6)+`<div class="t">${ex.slice(-6).map(e=>esc(e.desc||'مصروف')+' '+money(e.amount)+' · '+cuDay(e.date)).join('<br>')}</div>`:''}</div>
+      ${ex.length?cuMoreNote(ex.length-6)+`<div class="t">${ex.slice(-6).map(e=>cuExpLabel(e)+' '+money(e.amount)+' · '+cuDay(e.date)).join('<br>')}</div>`:''}</div>
       ${(amt>0&&!String(c.settle||'')&&rm>0)?`<button class="btn ghost sm" style="flex:0 0 98px;align-self:flex-start;min-height:36px;height:36px;white-space:nowrap;font-size:13px;padding:0 8px" data-cuexp="${esc(c.id)}">+ مصروف</button>`:''}</div>`}).join('')||'<div class="muted">مفيش عهد عليك.</div>'}
   </div>`;
 }
@@ -440,11 +453,17 @@ function custodySheet(){
   const s=view.cusSheet;if(!s)return '';
   const c=myCustody.find(x=>x.id===s.id)||{};
   const rm=cuRemain(c);
+  const cats=cuCats(c);
+  const other=String(view.cusCat||'')==='__other';
+  const sel=String(view.cusCat||'');
   return `<div class="sheet" id="sheet"><div>
     <div class="row"><b style="flex:1">${esc(c.item||'عهدة')}</b><button class="btn ghost sm" style="flex:0 0 70px" id="cuclose">إغلاق</button></div>
     <div class="muted">المتبقي معاك: ${money(rm)}</div>
-    <label>المبلغ اللي صرفته</label><input id="ceamt" type="number" inputmode="decimal" placeholder="مثال 150">
-    <label>صرفته في إيه</label><input id="cedesc" placeholder="مثال: بنزين / خامات">
+    <label>المبلغ اللي صرفته</label><input id="ceamt" type="number" inputmode="decimal" placeholder="مثال 150" value="${esc(view.cusAmt||'')}">
+    <label>البند</label>
+    <select id="cecat">${cats.map(x=>`<option value="${esc(x)}" ${sel===x?'selected':''}>${esc(x)}</option>`).join('')}<option value="__other" ${other?'selected':''}>أخرى</option></select>
+    ${other?`<input id="cecatx" placeholder="اكتب اسم البند" value="${esc(view.cusCatText||'')}" style="margin-top:6px">`:''}
+    <label>ملاحظة (اختياري)</label><input id="cedesc" placeholder="مثال: بنزين العربية" value="${esc(view.cusDesc||'')}">
     <label>التاريخ</label><input id="ceday" type="date" value="${cairoDay()}">
     <div style="margin-top:10px"><button class="btn good sm" id="cesave">تسجيل المصروف</button></div>
     <div class="muted center" style="margin-top:8px">بيتسجل باسمك، ومحدش يقدر يعدله بعد كده.</div>
@@ -1257,8 +1276,15 @@ function wire(){
   on('#cmsg','keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){sendChat(e.target.value)}});
   on('#pclose','click',()=>{view.paysheet=null;payMonths=[];payAdv=[];render()});
   on('#cuclose','click',()=>{view.cusSheet=null;render()});
-  on('#cesave','click',()=>{if(view.cusSheet)addCustodyExpense(view.cusSheet.id,$('#ceamt').value,$('#cedesc').value,$('#ceday').value)});
-  document.querySelectorAll('[data-cuexp]').forEach(b=>b.addEventListener('click',()=>{view.cusSheet={id:b.dataset.cuexp};render()}));
+  on('#cesave','click',()=>{if(!view.cusSheet)return;
+    const sel=$('#cecat');let cat=sel?sel.value:'';
+    if(cat==='__other')cat=($('#cecatx')?$('#cecatx').value:'');
+    addCustodyExpense(view.cusSheet.id,$('#ceamt').value,cat,$('#cedesc').value,$('#ceday').value)});
+  on('#cecat','change',()=>{view.cusCat=$('#cecat').value;render()});
+  on('#cecatx','input',e=>{view.cusCatText=e.target.value});
+  on('#ceamt','input',e=>{view.cusAmt=e.target.value});
+  on('#cedesc','input',e=>{view.cusDesc=e.target.value});
+  document.querySelectorAll('[data-cuexp]').forEach(b=>b.addEventListener('click',()=>{view.cusSheet={id:b.dataset.cuexp};view.cusAmt='';view.cusDesc='';view.cusCat='';view.cusCatText='';render()}));
   document.querySelectorAll('[data-cuded]').forEach(b=>b.addEventListener('click',()=>{
     const c=custodyAll.find(x=>x.id===b.dataset.cuded);if(!c)return;
     const el=$('#mded');if(el)el.value=String(cuRemain(c));
