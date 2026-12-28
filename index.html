@@ -227,7 +227,14 @@ async function loadAccount(uid){
     if(denied){view={name:'notready',err:'',tab:'home',busy:false};render();return}
     if(s&&s.exists()){
       const d=s.data()||{};
-      me={uid,...d};
+      // المالك الحقيقي بيتعرف من users/{uid} (role=owner) مش من staff — ملفه في staff بيفضل زي ما هو
+      let ownerAcc=false;
+      try{
+        const uu=await api.getDoc(api.doc(DB,'users',uid));
+        const ud=(uu&&uu.exists())?(uu.data()||{}):{};
+        ownerAcc=['owner','admin','administrator','مالك','مدير','أدمن'].includes(String(ud.role||'').trim().toLowerCase());
+      }catch(e){ownerAcc=false}
+      me={uid,...d,ownerAcc};
       if(d.active!==true){view={name:'stopped',err:'',tab:'home',busy:false};render();return}
       myReq=null;
       view={name:'app',err:'',tab:'home',busy:false};
@@ -727,7 +734,7 @@ async function approve(uid,name,role){
   }catch(e){view.err=errMsg(e);render()}
 }
 async function setRole(uid,role){
-  if(me&&uid===me.uid&&role!=='admin'){toast('مش هينفع تغيّر دور الحساب اللي انت داخل بيه من هنا.');return}
+  if(me&&uid===me.uid&&role!=='admin'&&!isOwnerAcc()){toast('مش هينفع تغيّر دور الحساب اللي انت داخل بيه من هنا.');return}
   try{await api.updateDoc(api.doc(DB,'staff',uid),{role});toast('اتغير الدور');await loadTeam();render()}
   catch(e){view.err=errMsg(e);render()}
 }
@@ -765,14 +772,17 @@ async function saveEdit(){
 }
 
 /* ================= واجهة ================= */
+function isOwnerAcc(){return !!(me&&me.ownerAcc===true)}
+function isAdminAcc(){return !!(me&&(me.role==='admin'||isOwnerAcc()))}
 function roleLabel(){
   if(!me)return '';
+  if(isOwnerAcc())return 'المالك';
   if(me.role==='admin')return ROLE_AR.admin||'مسؤول';
   if(me.supervisor===true)return 'مسؤول صيانة';
   return ROLE_AR[me.role]||'';
 }
 function navItems(){
-  const admin=me&&me.role==='admin';
+  const admin=isAdminAcc();
   const items=[['home','الحضور','◉']];
   if(admin)items.push(['day','اليوم','▦'],['team','الفريق','☷']);
   if(admin||isSup())items.push(['map','الخريطة','◎']);
@@ -907,7 +917,7 @@ function teamBody(){
 function accountBody(){
   return `<div class="card center">
     <div class="big" style="font-size:22px">${esc(me.name||'')}</div>
-    <div class="muted">${esc(ROLE_AR[me.role]||me.role||'')}</div>
+    <div class="muted">${esc(roleLabel())}</div>
     <div class="muted" style="margin-top:6px">${me.deviceId?'مربوط بجهاز':'لسه مش مربوط بجهاز'}</div>
     <div class="muted" style="margin-top:10px">النسخة ${APP_V}</div>
     <div class="muted" style="margin-top:4px">البرنامج بيحدّث نفسه لوحده أول ما تبقى فيه نسخة جديدة، وأول ما تخلص اللي في إيدك.</div>
@@ -1053,7 +1063,7 @@ async function restoreEmp(uid){
   }catch(e){view.err=errMsg(e);render()}
 }
 function payBody(){
-  const mgr=me&&(me.role==='payroll'||me.role==='admin');
+  const mgr=me&&(me.role==='payroll'||isAdminAcc());
   return mgr?payManagerBody():payMineBody();
 }
 function payMineBody(){
@@ -1105,7 +1115,7 @@ function paySheet(){
     <input id="pbase" type="number" inputmode="decimal" value="${esc(base)}">
     <div style="margin-top:8px"><button class="btn good sm" id="psavebase">حفظ المرتب</button></div>
     <h2 style="margin-top:18px">سلف (${payAdv.length}) — إجمالي ${money(advTotal)}</h2>
-    ${payAdv.slice(0,15).map(a=>`<div class="item"><div class="g"><div class="n">${money(a.amount)}</div><div class="t">${esc(a.day||'')}${a.note?' · '+esc(a.note):''}</div></div>${me.role==='admin'?`<button class="btn danger sm" style="flex:0 0 60px" data-deladv="${esc(a.id)}">مسح</button>`:''}</div>`).join('')||'<div class="muted">مفيش سلف.</div>'}
+    ${payAdv.slice(0,15).map(a=>`<div class="item"><div class="g"><div class="n">${money(a.amount)}</div><div class="t">${esc(a.day||'')}${a.note?' · '+esc(a.note):''}</div></div>${isAdminAcc()?`<button class="btn danger sm" style="flex:0 0 60px" data-deladv="${esc(a.id)}">مسح</button>`:''}</div>`).join('')||'<div class="muted">مفيش سلف.</div>'}
     <label>مبلغ السلفة</label><input id="aamt" type="number" inputmode="decimal" placeholder="مثال 500">
     <label>تاريخها</label><input id="aday" type="date" value="${cairoDay()}">
     <label>ملاحظة (اختياري)</label><input id="anote" placeholder="سبب السلفة">
@@ -1199,7 +1209,7 @@ function authBody(){
 }
 /* ================= التحديث التلقائي =================
    نفس فكرة برنامج الوطنية: نسأل عن رقم النسخة، ونستنى «لحظة آمنة» قبل أي تحديث. */
-const APP_V=8;
+const APP_V=9;
 let UPD={avail:0,pending:false,bar:false,busy:0,timer:null,fail:false};
 function updInputsDirty(){
   try{
@@ -1356,7 +1366,7 @@ function render(){
     else body=accountBody();
     app.innerHTML=shell('مرتبات وعهد',roleLabel(),body);
   }else{
-    app.innerHTML=`<div class="bar"><h1>مرتبات وعهد</h1><span class="sub">${me?esc(ROLE_AR[me.role]||''):''}</span></div>
+    app.innerHTML=`<div class="bar"><h1>مرتبات وعهد</h1><span class="sub">${me?esc(roleLabel()):''}</span></div>
       ${view.err?`<div class="err">${esc(view.err)}</div>`:''}${authBody()}`;
   }
   if(view.edit)app.insertAdjacentHTML('beforeend',editSheet());
@@ -1475,7 +1485,7 @@ function wire(){
     if(view.tab==='history'){view.seg='main';await loadMyReports()}
     if(view.tab==='chat'){openChat();view.chatAuto=true}
     if(view.tab==='pay'){
-      if(me&&(me.role==='payroll'||me.role==='admin')){await loadTeam();await loadPayAll();await loadCustody()}
+      if(me&&(me.role==='payroll'||isAdminAcc())){await loadTeam();await loadPayAll();await loadCustody()}
       else{await loadMyPay();await loadMyCustody()}
     }
     render();
@@ -1583,7 +1593,7 @@ function beep(){
   }catch(e){}
 }
 function lastSiteId(){try{return localStorage.getItem('nrc-last-site')||''}catch(e){return ''}}
-function isSup(){return !!(me&&(me.supervisor===true||me.role==='admin'))}
+function isSup(){return !!(me&&(me.supervisor===true||isAdminAcc()))}
 async function loadSites(){
   sitesErr='';
   try{
