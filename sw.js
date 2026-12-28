@@ -1,6 +1,6 @@
 // نسخة بسيطة: أي فتح للبرنامج بيجيب آخر نسخة من النت، والكاش للطوارئ بس.
-const C = 'attendance-v7';
-const CORE = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+const C = 'attendance-v8';
+const CORE = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './vendor/leaflet.js', './vendor/leaflet.css'];
 
 self.addEventListener('install', e => {
   self.skipWaiting();

@@ -82,6 +82,8 @@ textarea{min-height:64px;resize:vertical}
   padding:10px 16px;border-radius:99px;font-size:13px;opacity:0;transition:.2s;pointer-events:none;z-index:60;max-width:90vw}
 #toast.show{opacity:1}
 </style>
+<link rel="stylesheet" href="vendor/leaflet.css">
+<script src="vendor/leaflet.js"></script>
 </head>
 <body>
 <div class="wrap" id="app"></div>
@@ -339,10 +341,21 @@ async function loadMyCustody(){
 /* العهدة: القيمة اللي مع الموظف ناقص المصاريف اللي سجلها، والمتبقي بيفضل «غير مسوى»
    لحد ما مسؤول الخزنة يحدد: خصم من المرتب، سلفة، ولا مشتريات. */
 const CU_SETTLE={salary:'خصم من المرتب',advance:'سلفة',purchase:'مشتريات'};
+function r2(n){const v=Number(n);return isFinite(v)?Math.round(v*100)/100:0}
 function cuExpFor(cid){return (custodyExp||[]).filter(e=>e&&e.custodyId===cid)}
-function cuSpent(cid){return cuExpFor(cid).reduce((a,e)=>a+(Number(e.amount)||0),0)}
-function cuRemain(c){return Math.max(0,(Number(c&&c.amount)||0)-cuSpent(c&&c.id))}
-function cuRemainTotal(list){return (list||[]).filter(c=>!String(c.settle||'')).reduce((a,c)=>a+cuRemain(c),0)}
+function cuSpent(cid){return r2(cuExpFor(cid).reduce((a,e)=>a+(Number(e.amount)||0),0))}
+/* المتبقي الحقيقي: ممكن يبقى سالب لو صرف أكتر من العهدة — بنعرضه مش بنخبّيه */
+function cuRemain(c){return r2((Number(c&&c.amount)||0)-cuSpent(c&&c.id))}
+function cuOver(list){return r2((list||[]).reduce((a,c)=>a+(cuRemain(c)<0?-cuRemain(c):0),0))}
+function cuRemainTotal(list){return r2((list||[]).filter(c=>!String(c.settle||'')).reduce((a,c)=>{const v=cuRemain(c);return a+(v>0?v:0)},0))}
+function cuSettledTxt(c){
+  const k=String((c&&c.settle)||'');
+  if(!k)return '';
+  const m=String((c&&c.settledMonth)||'');
+  if(k==='salary')return m?('اتخصمت من مرتب '+ymLabel(m)):'خصم من المرتب — لسه ماتخصمتش من شهر';
+  if(k==='advance')return m?('اتسجلت سلفة في '+ymLabel(m)):'سلفة — لسه ماتسجلتش';
+  return CU_SETTLE[k]||'';
+}
 function cuDay(d){const p=String(d||'').split('-');return p.length===3?((+p[2])+'/'+(+p[1])+'/'+p[0]):String(d||'')}
 const CU_DEFAULT_CATS=['خامات','العدد','بنزين','اعاشة'];
 function cuCats(c){
@@ -449,14 +462,17 @@ function custodyCardAdmin(){
 }
 function custodyCardMine(){
   const rem=cuRemainTotal(myCustody);
+  const over=cuOver(myCustody);
   return `<div class="card"><h2>عهدي (${myCustody.length})</h2>
     <div class="muted">اللي معاك من الشركة. لو صرفت منها حاجة سجّلها من هنا — والمتبقي بيفضل معلّق لحد ما مسؤول الخزنة يحدد.</div>
-    ${myCustody.length?`<div class="item"><div class="g"><div class="n">المتبقي معاك</div><div class="t">${money(rem)}</div></div></div>`:''}
+    ${myCustody.length?`<div class="item"><div class="g"><div class="n">المتبقي معاك (لسه ماتسوّاش)</div><div class="t">${money(rem)}</div></div></div>`:''}
+    ${over>0?`<div class="item"><div class="g"><div class="n" style="color:var(--bad)">صرفت أكتر من العهدة</div><div class="t" style="color:var(--bad)">${money(over)} — كلّم مسؤول الخزنة</div></div></div>`:''}
     ${myCustody.slice(0,20).map(c=>{const amt=Number(c.amount)||0,sp=cuSpent(c.id),rm=cuRemain(c),ex=cuExpFor(c.id),st=cuStateTxt(c);
       return `<div class="item"><div class="g"><div class="n">${esc(c.item||'')}</div>
       <div class="t">${money(amt)} · ${cuDay(c.date)}${c.returned?' · اتسلمت '+cuDay(c.returned):''}</div>
-      ${amt>0?`<div class="t">${sp>0?'صرفت '+money(sp)+' · ':''}المتبقي <b>${money(rm)}</b></div>`:''}
-      ${st?`<div class="t"><span class="pill ${String(c.settle||'')?'good':'warn'}">${esc(st)}</span></div>`:''}
+      ${amt>0?`<div class="t">العهدة ${money(amt)} · صرفت ${money(sp)}</div>
+      <div class="t">الباقي <b style="color:${rm<0?'var(--bad)':'var(--good)'}">${money(rm)}</b>${rm<0?' (زيادة صرف)':''}</div>`:''}
+      ${st?`<div class="t"><span class="pill ${String(c.settle||'')?'good':'warn'}">${esc(cuSettledTxt(c)||st)}</span></div>`:''}
       ${ex.length?cuMoreNote(ex.length-6)+`<div class="t">${ex.slice(-6).map(e=>cuExpLabel(e)+' '+money(e.amount)+' · '+cuDay(e.date)).join('<br>')}</div>`:''}</div>
       ${(amt>0&&!String(c.settle||'')&&rm>0)?`<button class="btn ghost sm" style="flex:0 0 98px;align-self:flex-start;min-height:36px;height:36px;white-space:nowrap;font-size:13px;padding:0 8px" data-cuexp="${esc(c.id)}">+ مصروف</button>`:''}</div>`}).join('')||'<div class="muted">مفيش عهد عليك.</div>'}
   </div>`;
@@ -490,15 +506,15 @@ async function saveSalary(uid,base){
   }catch(e){view.err=errMsg(e);render()}
 }
 async function addAdvance(uid,amount,day,note){
-  const amt=Number(amount);
-  if(!(amt>0)){toast('اكتب مبلغ صحيح');return}
+  const amt=r2(amount);
+  if(!(amt>0)){toast('اكتب مبلغ صحيح');return false}
   const d=day||cairoDay();
   const t=team.find(x=>x.uid===uid)||{};
   try{
     await api.setDoc(api.doc(api.collection(DB,'advances')),{uid,name:t.name||'',amount:amt,day:d,ym:d.slice(0,7),note:String(note||'').trim(),by:me.uid,byName:me.name||'',at:api.serverTimestamp()});
     toast('اتسجلت السلفة');
-    await loadPaySel(uid);render();
-  }catch(e){view.err=errMsg(e);render()}
+    await loadPaySel(uid);render();return true;
+  }catch(e){view.err=errMsg(e);render();return false}
 }
 async function delAdvance(id){
   try{
@@ -510,12 +526,23 @@ async function delAdvance(id){
 }
 async function saveMonth(uid,ym,base,adv,ded,bonus,note){
   if(!ym){toast('اختار الشهر');return}
-  const b=Number(base)||0,a=Number(adv)||0,d=Number(ded)||0,bo=Number(bonus)||0;
-  const net=b-a-d+bo;
+  const b=r2(base),a=r2(adv),d=r2(ded),bo=r2(bonus);
+  const net=r2(b-a-d+bo);
   try{
     await api.setDoc(api.doc(DB,'payroll',uid,'months',ym),{ym,base:b,adv:a,ded:d,bonus:bo,net,note:String(note||'').trim(),updatedAt:api.serverTimestamp(),updatedBy:me.uid},{merge:true});
+    // ربط الخصم بالعهد اللي اتحدد — عشان مايتخصمش مرتين ومايفضلش «مسوّى» من غير خصم فعلي
+    const q=(view.settleCus||[]).slice();
+    if(q.length){
+      for(const cid of q){
+        const c=(custodyAll||[]).find(x=>x.id===cid);if(!c)continue;
+        const amt=cuRemain(c);
+        if(!(amt>0))continue;
+        try{await api.updateDoc(api.doc(DB,'custody',cid),{settle:'salary',settledMonth:ym,settledAmount:amt,settledAt:Date.now(),settleAt:Date.now(),settleBy:me.uid,settleByName:me.name||'',srvAt:api.serverTimestamp()})}catch(e){}
+      }
+      view.settleCus=[];
+    }
     toast('اتحفظ شهر '+ymLabel(ym));
-    await loadPaySel(uid);render();
+    await loadPaySel(uid);await loadCustody();render();
   }catch(e){view.err=errMsg(e);render()}
 }
 function openChat(){
@@ -748,6 +775,7 @@ function navItems(){
   const admin=me&&me.role==='admin';
   const items=[['home','الحضور','◉']];
   if(admin)items.push(['day','اليوم','▦'],['team','الفريق','☷']);
+  if(admin||isSup())items.push(['map','الخريطة','◎']);
   if(isSup())items.push(['tasks','المهام','✓']);
   if(!admin)items.push(['history','سجلي','☰']);
   items.push(['chat','الشات','✉'],['pay','المرتب','£'],['account','حسابي','☺']);
@@ -789,7 +817,7 @@ function homeBody(){
   <div class="card">
     <h2>آخر أيامك</h2>
     ${hist.slice(0,6).map(r=>`<div class="item"><div class="g"><div class="n">${esc(dayLabel(r.day))}</div>
-      <div class="t">${r.inAt?'حضور '+fmtTime(r.inAt):'—'} · ${r.outAt?'انصراف '+fmtTime(r.outAt):'مفيش انصراف'}${r.editedBy?' · <span class="pill warn">معدّل</span>':''}</div></div></div>`).join('')||'<div class="muted">مفيش سجل لسه.</div>'}
+      <div class="t">${r.inAt?'حضور '+fmtTime(r.inAt):'—'} · ${r.outAt?'انصراف '+fmtTime(r.outAt):'مفيش انصراف'}${r.siteName?' · '+esc(r.siteName):''}${r.editedBy?' · <span class="pill warn">معدّل</span>':''}</div></div></div>`).join('')||'<div class="muted">مفيش سجل لسه.</div>'}
   </div>`;
 }
 function historyBody(){
@@ -807,7 +835,7 @@ function historyBody(){
     ${seg2({k:'main',t:'سجلي'},{k:'reports',t:'تقاريري'},view.seg,'hist')}
     <h2>سجلي (${hist.length})</h2>
   ${hist.map(r=>`<div class="item"><div class="g"><div class="n">${esc(dayLabel(r.day))}</div>
-    <div class="t">${r.inAt?'حضور '+fmtTime(r.inAt):'مفيش حضور'} · ${r.outAt?'انصراف '+fmtTime(r.outAt):'مفيش انصراف'}
+    <div class="t">${r.inAt?'حضور '+fmtTime(r.inAt):'مفيش حضور'} · ${r.outAt?'انصراف '+fmtTime(r.outAt):'مفيش انصراف'}${r.siteName?' · '+esc(r.siteName):''}
     ${r.editNote?`<br><span class="muted">تعديل: ${esc(r.editNote)}</span>`:''}</div></div>
     ${r.editedBy?'<span class="pill warn">معدّل</span>':''}</div>`).join('')||'<div class="muted">مفيش سجل لسه.</div>'}</div>`;
 }
@@ -1171,7 +1199,7 @@ function authBody(){
 }
 /* ================= التحديث التلقائي =================
    نفس فكرة برنامج الوطنية: نسأل عن رقم النسخة، ونستنى «لحظة آمنة» قبل أي تحديث. */
-const APP_V=7;
+const APP_V=8;
 let UPD={avail:0,pending:false,bar:false,busy:0,timer:null,fail:false};
 function updInputsDirty(){
   try{
@@ -1236,6 +1264,83 @@ function updStart(){
   });
   window.addEventListener('online',function(){updCheck()});
 }
+/* ================= الخريطة ================= */
+let MAP=null,MAPPICK=null;
+function siteLL(x){const la=+((x||{}).lat),ln=+((x||{}).lng);return (isFinite(la)&&isFinite(ln)&&(la||ln))?{lat:la,lng:ln}:null}
+function mapSites(){return (sites||[]).filter(x=>x&&x.active!==false&&siteLL(x))}
+function mapDestroy(){try{if(MAP){MAP.remove();MAP=null}}catch(e){}MAP=null}
+function mapInit(el,opts){
+  if(!window.L||!el)return null;
+  try{
+    const m=L.map(el,{zoomControl:true,attributionControl:true}).setView([opts.lat,opts.lng],opts.zoom||12);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(m);
+    return m;
+  }catch(e){return null}
+}
+function mapAfter(){
+  mapDestroy();
+  if(view.tab==='map'){
+    const el=document.getElementById('nrcmap');if(!el)return;
+    const list=mapSites();
+    const c=list.length?{lat:siteLL(list[0]).lat,lng:siteLL(list[0]).lng}:{lat:30.0444,lng:31.2357};
+    MAP=mapInit(el,c,{zoom:list.length?13:11});
+    if(!MAP)return;
+    const pts=[];
+    list.forEach(x=>{
+      const ll=siteLL(x);pts.push([ll.lat,ll.lng]);
+      const here=dayRows.filter(r=>r.siteId===x.id&&r.inAt);
+      const mark=L.circleMarker([ll.lat,ll.lng],{radius:here.length?11:8,color:'#fff',weight:2,
+        fillColor:here.length?'#1a9e5f':'#0a6c8b',fillOpacity:1}).addTo(MAP);
+      mark.bindPopup('<b>'+esc(x.name||'')+'</b><br>'+(here.length
+        ?('حضروا هنا النهاردة: '+here.length+'<br>'+here.map(r=>esc(r.name||'')).join(' · '))
+        :'محدش سجّل هنا النهاردة'));
+    });
+    if(pts.length>1){try{MAP.fitBounds(pts,{padding:[30,30]})}catch(e){}}
+    setTimeout(function(){try{MAP.invalidateSize()}catch(e){}},120);
+  }
+  if(MAPPICK){
+    const el=document.getElementById('pickmap');if(!el)return;
+    const c=MAPPICK.lat?{lat:MAPPICK.lat,lng:MAPPICK.lng}:{lat:30.0444,lng:31.2357};
+    MAPPICK.map=mapInit(el,c,{zoom:MAPPICK.lat?15:11});
+    if(!MAPPICK.map)return;
+    if(MAPPICK.lat)L.circleMarker([MAPPICK.lat,MAPPICK.lng],{radius:10,color:'#fff',weight:2,fillColor:'#0a6c8b',fillOpacity:1}).addTo(MAPPICK.map);
+    MAPPICK.map.on('click',function(ev){
+      MAPPICK.lat=+ev.latlng.lat.toFixed(6);MAPPICK.lng=+ev.latlng.lng.toFixed(6);
+      render();
+    });
+    setTimeout(function(){try{MAPPICK.map.invalidateSize()}catch(e){}},120);
+  }
+}
+function mapBody(){
+  const list=mapSites(),miss=(sites||[]).filter(x=>x&&x.active!==false&&!siteLL(x));
+  const here=dayRows.filter(r=>r.inAt);
+  return `<div class="card">
+    <h2>مواقع الشركة</h2>
+    <div class="muted">الدواير الخضرا مواقع فيها حضور النهاردة. دوس على أي موقع تشوف مين سجّل فيه.</div>
+    ${list.length?'<div id="nrcmap" style="height:320px;border-radius:14px;margin-top:10px;overflow:hidden"></div>'
+      :'<div class="muted" style="margin-top:10px">مفيش موقع متحدد على الخريطة لسه. حدّد المواقع من «المواقع» في شاشة المهام.</div>'}
+    ${miss.length?`<div class="muted" style="margin-top:10px">${miss.length} موقع من غير إحداثيات: ${miss.map(x=>esc(x.name||'')).join(' · ')}</div>`:''}
+  </div>
+  <div class="card"><h2>مين فين النهاردة (${here.length})</h2>
+    ${here.map(r=>`<div class="item"><div class="g"><div class="n">${esc(r.name||'')}</div>
+      <div class="t">${esc(r.siteName||'بدون موقع')} · ${fmtTime(r.inAt)}${r.outAt?' → '+fmtTime(r.outAt):''}</div></div></div>`).join('')
+      ||'<div class="muted">محدش سجل النهاردة لسه.</div>'}
+  </div>`;
+}
+function pickSheet(){
+  const p=MAPPICK;if(!p)return '';
+  return `<div class="sheet" id="sheet"><div>
+    <div class="row"><b style="flex:1">موقع: ${esc(p.name||'')}</b><button class="btn ghost sm" style="flex:0 0 70px" id="pkclose">إلغاء</button></div>
+    <div class="muted" style="margin-top:4px">دوس على الخريطة عند مكان الموقع بالظبط.</div>
+    <div id="pickmap" style="height:300px;border-radius:14px;margin-top:10px;overflow:hidden"></div>
+    <div class="muted" style="margin-top:8px">${p.lat?('الإحداثيات: '+p.lat+' , '+p.lng):'لسه مفيش إحداثيات'}</div>
+    <div class="row" style="margin-top:10px">
+      <button class="btn good" id="pksave" ${p.lat?'':'disabled'}>حفظ الموقع</button>
+      <button class="btn ghost" id="pkgps">استخدم موقعي الحالي</button>
+    </div>
+    <div class="muted" style="margin-top:6px">«موقعي الحالي» بيحتاج إذن الموقع على الجهاز — لو مارضيش، حدد بالإصبع على الخريطة.</div>
+  </div></div>`;
+}
 function render(){
   const app=$('#app');
   if(view.name==='app'){
@@ -1244,6 +1349,7 @@ function render(){
     else if(view.tab==='history')body=historyBody();
     else if(view.tab==='day')body=dayBody();
     else if(view.tab==='team')body=teamBody();
+    else if(view.tab==='map')body=mapBody();
     else if(view.tab==='tasks')body=tasksBody();
     else if(view.tab==='chat')body=chatBody();
     else if(view.tab==='pay')body=payBody();
@@ -1261,9 +1367,11 @@ function render(){
   if(view.assign)app.insertAdjacentHTML('beforeend',assignSheet());
   if(view.outSheet)app.insertAdjacentHTML('beforeend',outSheet());
   if(view.emp)app.insertAdjacentHTML('beforeend',empSheet());
+  if(MAPPICK)app.insertAdjacentHTML('beforeend',pickSheet());
   wire();
   if(view.name==='app'&&view.tab==='chat'&&view.chatAuto){view.chatAuto=false;try{window.scrollTo(0,document.body.scrollHeight)}catch(e){}}
   if(view.name==='app')syncReminders();
+  try{mapAfter()}catch(e){}
   try{updBar()}catch(e){}
 }
 function editSheet(){
@@ -1316,6 +1424,26 @@ function wire(){
   document.querySelectorAll('[data-preset]').forEach(b=>b.addEventListener('click',()=>assignAdd(b.dataset.preset)));
   document.querySelectorAll('[data-adraft]').forEach(b=>b.addEventListener('click',()=>{if(view.assign){view.assign.draft.splice(+b.dataset.adraft,1);render()}}));
   document.querySelectorAll('[data-sitetog]').forEach(b=>b.addEventListener('click',()=>setSiteActive(b.dataset.sitetog,b.dataset.on==='1')));
+  document.querySelectorAll('[data-sitepick]').forEach(b=>b.addEventListener('click',()=>{
+    const x=(sites||[]).find(y=>y.id===b.dataset.sitepick);if(!x)return;
+    const ll=siteLL(x);
+    MAPPICK={id:x.id,name:x.name||'',lat:ll?ll.lat:null,lng:ll?ll.lng:null};render();
+  }));
+  on('#pkclose','click',()=>{MAPPICK=null;render()});
+  on('#pksave','click',async()=>{
+    if(!MAPPICK||!MAPPICK.lat)return;
+    try{
+      await api.updateDoc(api.doc(DB,'sites',MAPPICK.id),{lat:MAPPICK.lat,lng:MAPPICK.lng});
+      MAPPICK=null;await loadSites();toast('اتحفظ موقع المكان');render();
+    }catch(e){view.err=errMsg(e);render()}
+  });
+  on('#pkgps','click',async()=>{
+    if(!MAPPICK)return;
+    toast('بنجيب موقعك…');
+    const p=await getPos();
+    if(!p||!p.lat){toast('مقدرتش أجيب موقعك — حدد بالإصبع على الخريطة');return}
+    MAPPICK.lat=+p.lat.toFixed(6);MAPPICK.lng=+p.lon.toFixed(6);render();
+  });
   on('#aadd','click',()=>{const el=$('#anew');assignAdd(el?el.value:'');});
   on('#anew','keydown',e=>{if(e.key==='Enter'){e.preventDefault();assignAdd(e.target.value);}});
   on('#asend','click',()=>assignSend());
@@ -1369,12 +1497,17 @@ function wire(){
   document.querySelectorAll('[data-cuexp]').forEach(b=>b.addEventListener('click',()=>{view.cusSheet={id:b.dataset.cuexp};view.cusAmt='';view.cusDesc='';view.cusCat='';view.cusCatText='';render()}));
   document.querySelectorAll('[data-cuded]').forEach(b=>b.addEventListener('click',()=>{
     const c=custodyAll.find(x=>x.id===b.dataset.cuded);if(!c)return;
-    const el=$('#mded');if(el)el.value=String(cuRemain(c));
+    if(String(c.settledMonth||'')){toast('العهدة دي اتخصمت خلاص في '+ymLabel(c.settledMonth));return}
+    view.settleCus=Array.from(new Set((view.settleCus||[]).concat([c.id])));
+    const el=$('#mded');const add=cuRemain(c);
+    if(el)el.value=String(r2((Number(el.value)||0)+add));
     const mn=$('#mnote');if(mn&&!mn.value)mn.value='خصم عهدة: '+(c.item||'');
-    toast('المبلغ اتحط في خانة الخصم — راجع واضغط حفظ الشهر');
+    toast('الخصم اتضاف — راجع واضغط حفظ الشهر عشان يتسجل على العهدة');
   }));
   document.querySelectorAll('[data-cuadv]').forEach(b=>b.addEventListener('click',()=>{
     const c=custodyAll.find(x=>x.id===b.dataset.cuadv);if(!c)return;
+    if(String(c.settledMonth||'')){toast('العهدة دي اتسوت خلاص في '+ymLabel(c.settledMonth));return}
+    view.advCus=Array.from(new Set((view.advCus||[]).concat([c.id])));
     const el=$('#aamt');if(el)el.value=String(cuRemain(c));
     const nt=$('#anote');if(nt&&!nt.value)nt.value='عهدة: '+(c.item||'');
     toast('المبلغ اتحط في خانة السلفة — راجع واضغط تسجيل السلفة');
@@ -1401,7 +1534,19 @@ function wire(){
   on('#nallow','click',()=>{try{window.NRC.requestNotif()}catch(e){}setTimeout(()=>render(),1500)});
   on('#nsettings','click',()=>{try{window.NRC.openNotifSettings()}catch(e){}});
   on('#psavebase','click',()=>{if(view.paysheet)saveSalary(view.paysheet.uid,$('#pbase').value)});
-  on('#asave','click',()=>{if(view.paysheet)addAdvance(view.paysheet.uid,$('#aamt').value,$('#aday').value,$('#anote').value)});
+  on('#asave','click',async()=>{
+    if(!view.paysheet)return;
+    const ok=await addAdvance(view.paysheet.uid,$('#aamt').value,$('#aday').value,$('#anote').value);
+    if(ok&&view.advCus){
+      const ym=String($('#aday').value||cairoDay()).slice(0,7);
+      for(const cid of view.advCus){
+        const c=(custodyAll||[]).find(x=>x.id===cid);if(!c)continue;
+        const amt=cuRemain(c);if(!(amt>0))continue;
+        try{await api.updateDoc(api.doc(DB,'custody',cid),{settle:'advance',settledMonth:ym,settledAmount:amt,settledAt:Date.now(),settleAt:Date.now(),settleBy:me.uid,settleByName:me.name||'',srvAt:api.serverTimestamp()})}catch(e){}
+      }
+      view.advCus=[];await loadCustody();render();
+    }
+  });
   on('#msave','click',()=>{if(view.paysheet)saveMonth(view.paysheet.uid,$('#mym').value,$('#mbase').value,$('#madv').value,$('#mded').value,$('#mbonus').value,$('#mnote').value)});
   document.querySelectorAll('[data-pay]').forEach(el=>el.addEventListener('click',async()=>{
     const uid=el.dataset.pay;const t=team.find(x=>x.uid===uid)||{};
@@ -1555,14 +1700,45 @@ function tasksBody(){
     <button class="btn ${seg==='tasks'?'':'ghost'} sm" data-sup="tasks">مهام اليوم</button>
     <button class="btn ${seg==='reports'?'':'ghost'} sm" data-sup="reports">تقارير اليوم</button>
     <button class="btn ${seg==='sites'?'':'ghost'} sm" data-sup="sites">المواقع</button>
+    <button class="btn ${seg==='flow'?'':'ghost'} sm" data-sup="flow">سير العمل</button>
   </div>`;
+  if(seg==='flow'){
+    const flowDay=daySel||cairoDay();
+    const repByUid={};reportsDay.forEach(r=>{repByUid[r.uid]=r});
+    const tasksByUid={};dayTasks.forEach(t=>{(tasksByUid[t.uid]=tasksByUid[t.uid]||[]).push(t)});
+    const rows=dayRows.filter(r=>r.inAt).slice().sort((a,b)=>(+new Date(a.inAt||0))-(+new Date(b.inAt||0)));
+    return `<div class="card">${bar}
+      <div class="row" style="margin-bottom:6px">
+        <button class="btn ghost sm" id="prevday">اليوم السابق</button>
+        <button class="btn ghost sm" id="nextday">اليوم التالي</button>
+      </div>
+      <div class="center muted" style="margin:8px 0">${esc(dayLabel(flowDay))}</div>
+      <div class="card" style="margin:0 0 10px;background:var(--surface2);border:0">
+        <div class="muted">حضروا: <b>${rows.length}</b> · تقارير: <b>${reportsDay.length}</b> · لسه في الشغل: <b>${rows.filter(r=>!r.outAt).length}</b></div>
+      </div>
+      ${rows.map(r=>{
+        const ts=tasksByUid[r.uid]||[];
+        const done=ts.filter(t=>t.status==='done').length;
+        const rp=repByUid[r.uid];
+        return `<div class="item" style="align-items:flex-start"><div class="g">
+          <div class="n">${esc(r.name||'')}</div>
+          <div class="t">${esc(r.siteName||'بدون موقع')} · حضور ${fmtTime(r.inAt)}${r.outAt?' · انصراف '+fmtTime(r.outAt):' · <span class="pill warn">لسه</span>'}</div>
+          ${ts.length?`<div class="t">مهام: ${ts.length}${done?' — خلّص '+done:''}${ts.length-done?' — فاضل '+(ts.length-done):''}</div>`:''}
+          ${rp?`<div style="white-space:pre-wrap;word-break:break-word;margin-top:4px">${esc(rp.text||'')}</div>`:''}
+        </div></div>`;
+      }).join('')||'<div class="muted">محدش سجل النهاردة لسه.</div>'}
+    </div>`;
+  }
   if(seg==='sites'){
     return `<div class="card">${bar}
       ${sitesErr?`<div class="err" style="margin:0 0 10px">السيرفر رفض قراءة المواقع. قواعد فايربيز لسه مش متحدّثة للمواقع.</div>`:''}
       <h2>المواقع (${sites.filter(x=>x.active!==false).length})</h2>
       ${sites.map(x=>`<div class="item"><div class="g"><div class="n">${esc(x.name||'')}${x.active===false?' <span class="pill bad">موقوف</span>':''}</div>
         <div class="t">${esc(x.note||'')}</div></div>
-        <button class="btn ghost sm" style="flex:0 0 84px" data-sitetog="${esc(x.id)}" data-on="${x.active===false?'1':'0'}">${x.active===false?'تشغيل':'إيقاف'}</button></div>`).join('')
+        <div style="display:flex;flex-direction:column;gap:6px;flex:0 0 92px">
+          <button class="btn ghost sm" data-sitetog="${esc(x.id)}" data-on="${x.active===false?'1':'0'}">${x.active===false?'تشغيل':'إيقاف'}</button>
+          <button class="btn ghost sm" data-sitepick="${esc(x.id)}">${siteLL(x)?'تعديل الموقع':'حدد الموقع'}</button>
+        </div></div>`).join('')
         ||'<div class="muted">مفيش مواقع لسه. ضيف أول موقع من تحت.</div>'}
       <label style="margin-top:14px">اسم الموقع</label><input id="sname" placeholder="مثال: مصنع العاشر">
       <label>ملاحظة (اختياري)</label><input id="snote" placeholder="مثال: قطاع ب — بوابة 2">
