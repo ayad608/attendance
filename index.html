@@ -93,7 +93,7 @@ textarea{min-height:64px;resize:vertical}
 const CFG={apiKey:"AIzaSyAYHmXRlsIWDQcXl0guPznWPHzWSyTHeG0",authDomain:"quotes-nr.firebaseapp.com",projectId:"quotes-nr",storageBucket:"quotes-nr.firebasestorage.app",messagingSenderId:"300977193201",appId:"1:300977193201:web:f819e27e474548151b2950"};
 const SDK='https://www.gstatic.com/firebasejs/10.14.1/';
 const TZ='Africa/Cairo';
-const ROLE_AR={admin:'مسؤول',payroll:'مسؤول المرتبات',employee:'موظف',pending:'مستني الموافقة'};
+const ROLE_AR={owner:'الإدارة',admin:'الإدارة',payroll:'مسؤول المرتبات',employee:'موظف',pending:'مستني الموافقة'};
 
 let A=null,DB=null,api=null;
 let me=null, myReq=null, todayRow=null, hist=[], team=[], pending=[], dayRows=[], daySel=null;
@@ -172,6 +172,45 @@ function errMsg(e){
 }
 
 /* ================= فايربيز ================= */
+/* ================= الشركات =================
+   نفس فكرة البرنامج الأساسي: تحويل المسار في مكان واحد، فباقي الكود زي ما هو. */
+let CID='',CNAME='',COYS=[];
+const TENANT_COLS={attendance:1,advances:1,custody:1,custody_expenses:1,chat:1,tasks:1,sites:1,reports:1,payroll:1};
+function tenantSegs(segs){
+  const c=segs[0];
+  if(c==='staff')return segs.length>1?['companies',CID,'members',segs[1]]:['companies',CID,'members'];
+  if(c==='staff_requests')return ['companies',CID,'staff_requests'].concat(segs.slice(1));
+  if(TENANT_COLS[c])return ['companies',CID].concat(segs);
+  return null;
+}
+function installTenantPaths(){
+  const wrap=fn=>function(db){
+    let segs=Array.prototype.slice.call(arguments,1);
+    if(CID){const t=tenantSegs(segs);if(t)segs=t}
+    return fn.apply(null,[db].concat(segs));
+  };
+  api.doc=wrap(api.doc);api.collection=wrap(api.collection);
+}
+async function resolveCompany(uid){
+  COYS=[];
+  let saved='';try{saved=localStorage.getItem('quotes-cid')||''}catch(e){}
+  try{
+    const d=await api.getDoc(api.doc(DB,'memberships',uid));
+    if(d.exists()){const v=d.data()||{};COYS=(Array.isArray(v.list)?v.list:[]).map(x=>({cid:String((x&&x.cid)||''),name:String((x&&x.name)||''),role:String((x&&x.role)||'')})).filter(x=>x.cid)}
+  }catch(e){}
+  if(!COYS.length){
+    try{const sn=await api.getDocs(api.collection(DB,'companies'));sn.docs.forEach(d=>COYS.push({cid:d.id,name:String((d.data()||{}).name||''),role:''}))}catch(e){}
+  }
+  CID=COYS.some(x=>x.cid===saved)?saved:(COYS[0]?COYS[0].cid:'');
+  if(CID){try{localStorage.setItem('quotes-cid',CID)}catch(e){}}
+  if(CID){try{const cd=await api.getDoc(api.doc(DB,'companies',CID));if(cd.exists())CNAME=String((cd.data()||{}).name||'')}catch(e){}}
+  return CID;
+}
+function switchCompany(cid){
+  if(!cid||cid===CID)return;
+  try{localStorage.setItem('quotes-cid',cid)}catch(e){}
+  location.reload();
+}
 async function initFB(){
   const [appM,auM,fsM]=await Promise.all([
     import(SDK+'firebase-app.js'),import(SDK+'firebase-auth.js'),import(SDK+'firebase-firestore.js')]);
@@ -197,6 +236,7 @@ async function initFB(){
     signIn:auM.signInWithEmailAndPassword,signOut:auM.signOut,createUser:auM.createUserWithEmailAndPassword,
     resetMail:auM.sendPasswordResetEmail,onAuth:auM.onAuthStateChanged
   };
+  installTenantPaths();
   /* كل كتابة بتتعدّ، وأي فشل بيوقف التحديث التلقائي لحد ما تنجح اللي بعدها */
   ['setDoc','updateDoc','deleteDoc'].forEach(function(k){
     const f=api[k];
@@ -215,6 +255,8 @@ async function boot(){
   try{await initFB()}catch(e){view={name:'fatal',err:'تعذر تحميل البرنامج. اتأكد من النت وجرّب تاني.'};render();return}
   api.onAuth(A,async u=>{
     if(!u){me=null;myReq=null;view={name:'login',err:'',tab:'home',busy:false};render();return}
+    try{await resolveCompany(u.uid)}catch(e){}
+    if(!CID){me=null;view={name:'nocompany',err:'',tab:'home',busy:false};render();return}
     await loadAccount(u.uid);
     try{updStart()}catch(e){}
   });
@@ -440,7 +482,8 @@ async function createAccount(username,name,password,role){
     const cred=await MOD.auth.createUserWithEmailAndPassword(secAuth,email,pw);
     const nu=cred.user.uid;
     try{await MOD.auth.signOut(secAuth)}catch(e){}
-    await api.setDoc(api.doc(DB,'staff',nu),{name:nm,email,username:u,role:role||'employee',active:true,createdAt:api.serverTimestamp()});
+    await api.setDoc(api.doc(DB,'staff',nu),{name:nm,email,username:u,role:role||'employee',active:true,sections:[],createdAt:api.serverTimestamp()});
+    try{await api.setDoc(api.doc(DB,'memberships',nu),{list:[{cid:CID,name:CNAME,role:role||'employee'}]})}catch(e){}
     toast('اتعمل حساب '+u);
     await loadTeam();render();
   }catch(e){
@@ -773,11 +816,11 @@ async function saveEdit(){
 
 /* ================= واجهة ================= */
 function isOwnerAcc(){return !!(me&&me.ownerAcc===true)}
-function isAdminAcc(){return !!(me&&(me.role==='admin'||isOwnerAcc()))}
+function isAdminAcc(){return !!(me&&(me.role==='admin'||me.role==='owner'||isOwnerAcc()))}
 function roleLabel(){
   if(!me)return '';
-  if(isOwnerAcc())return 'المالك';
-  if(me.role==='admin')return ROLE_AR.admin||'مسؤول';
+  // الوظيفة هي اللي بتتعرض. الملكية بتتضاف كسطر لوحده في «حسابي» ومش بتغيّر اللقب.
+  if(me.role==='admin'||me.role==='owner'||isOwnerAcc())return 'الإدارة';
   if(me.supervisor===true)return 'مسؤول صيانة';
   return ROLE_AR[me.role]||'';
 }
@@ -892,7 +935,7 @@ function teamBody(){
     <label>اسم المستخدم (حروف إنجليزي)</label><input id="nu" placeholder="مثال: mohamed" autocapitalize="none" autocorrect="off">
     <label>الاسم اللي يظهر</label><input id="nn" placeholder="مثال: محمد علي">
     <label>كلمة المرور</label><input id="np" placeholder="٦ حروف على الأقل">
-    <label>الدور</label><select id="nr"><option value="employee">موظف</option><option value="payroll">مسؤول المرتبات</option><option value="admin">مسؤول</option></select>
+    <label>الدور</label><select id="nr"><option value="employee">موظف</option><option value="payroll">مسؤول المرتبات</option><option value="admin">الإدارة</option></select>
     <div style="margin-top:10px"><button class="btn good sm" id="ncreate">إنشاء الحساب</button></div>
   </div>
   <div class="card"><h2>طلبات مستنية الموافقة (${pending.length})</h2>
@@ -918,7 +961,10 @@ function accountBody(){
   return `<div class="card center">
     <div class="big" style="font-size:22px">${esc(me.name||'')}</div>
     <div class="muted">${esc(roleLabel())}</div>
+    ${isOwnerAcc()?'<div class="muted" style="margin-top:4px">مالك البرنامج</div>':''}
     <div class="muted" style="margin-top:6px">${me.deviceId?'مربوط بجهاز':'لسه مش مربوط بجهاز'}</div>
+    <div class="muted" style="margin-top:10px">الشركة: ${esc(CNAME||'—')}</div>
+    ${COYS.length>1?`<div style="margin-top:8px">${COYS.map(x=>`<button class="btn ghost" data-cid="${esc(x.cid)}" style="margin:4px 0">${esc(x.name||x.cid)}${x.cid===CID?' ✓':''}</button>`).join('')}</div>`:''}
     <div class="muted" style="margin-top:10px">النسخة ${APP_V}</div>
     <div class="muted" style="margin-top:4px">البرنامج بيحدّث نفسه لوحده أول ما تبقى فيه نسخة جديدة، وأول ما تخلص اللي في إيدك.</div>
   </div>
@@ -1157,6 +1203,7 @@ function chatBody(){
   </div>`;
 }
 function authBody(){
+  if(view.name==='nocompany')return `<div class="card center"><div class="big" style="font-size:20px">مفيش شركة على الحساب ده</div><div class="muted">الحساب مش مربوط بأي شركة. اطلب من المالك يضيفك.</div><button class="btn ghost" id="out" style="margin-top:14px">تسجيل خروج</button></div>`;
   if(view.name==='login'){
     return `<div class="card">
       <h2>تسجيل الدخول</h2>
@@ -1209,7 +1256,7 @@ function authBody(){
 }
 /* ================= التحديث التلقائي =================
    نفس فكرة برنامج الوطنية: نسأل عن رقم النسخة، ونستنى «لحظة آمنة» قبل أي تحديث. */
-const APP_V=9;
+const APP_V=10;
 let UPD={avail:0,pending:false,bar:false,busy:0,timer:null,fail:false};
 function updInputsDirty(){
   try{
@@ -1412,6 +1459,7 @@ function wire(){
     try{await api.resetMail(A,raw);toast('بعتنالك لينك تغيير كلمة المرور على بريدك')}catch(err){toast(errMsg(err))}});
   on('#showpw','click',()=>{const el=$('#pw');if(!el)return;const on=el.type==='password';el.type=on?'text':'password';const b=$('#showpw');if(b)b.textContent=on?'إخفاء':'إظهار'});
   on('#out','click',()=>doLogout());
+  document.querySelectorAll('[data-cid]').forEach(b=>b.addEventListener('click',()=>switchCompany(b.getAttribute('data-cid'))));
   on('#retry','click',()=>{view.name='boot';view.err='';render();if(A&&A.currentUser)loadAccount(A.currentUser.uid);});
   on('#cin','click',()=>checkIn());
   on('#sclose','click',()=>{view.siteSheet=false;render()});
