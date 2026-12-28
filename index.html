@@ -355,7 +355,7 @@ async function settleCustody(id,k){
   const c=custodyAll.find(x=>x.id===id);if(!c)return;
   const key=CU_SETTLE[k]?String(k):'';
   try{
-    await api.updateDoc(api.doc(DB,'custody',id),{settle:key,settleAt:key?Date.now():0,settleBy:key?me.uid:'',settleByName:key?(me.name||''):''});
+    await api.updateDoc(api.doc(DB,'custody',id),{settle:key,settleAt:key?Date.now():0,settleBy:key?me.uid:'',settleByName:key?(me.name||''):'',srvAt:api.serverTimestamp()});
     toast(key?('اتسجلت: '+CU_SETTLE[key]):'سيبناها معلقة على الموظف');
     await loadCustody();render();
   }catch(e){view.err=errMsg(e);render()}
@@ -370,7 +370,7 @@ async function addCustodyExpense(cid,amount,cat,desc,date){
   const rm=cuRemain(c);
   if(amt>rm+0.001){toast('المبلغ أكبر من المتبقي ('+money(rm)+')');return}
   try{
-    await api.setDoc(api.doc(api.collection(DB,'custody_expenses')),{custodyId:cid,uid:me.uid,cat:k,amount:amt,desc:String(desc||'').trim(),date:date||cairoDay(),by:me.uid,byName:me.name||'',at:api.serverTimestamp()});
+    await api.setDoc(api.doc(api.collection(DB,'custody_expenses')),{custodyId:cid,uid:me.uid,cat:k,amount:amt,desc:String(desc||'').trim(),date:date||cairoDay(),by:me.uid,byName:me.name||'',at:api.serverTimestamp(),srvAt:api.serverTimestamp()});
     view.cusSheet=null;view.cusAmt='';view.cusDesc='';view.cusCat='';view.cusCatText='';
     toast('اتسجل المصروف');
     await loadMyCustody();render();
@@ -378,7 +378,7 @@ async function addCustodyExpense(cid,amount,cat,desc,date){
 }
 async function markReturned(id){
   try{
-    await api.updateDoc(api.doc(DB,'custody',id),{returned:cairoDay()});
+    await api.updateDoc(api.doc(DB,'custody',id),{returned:cairoDay(),srvAt:api.serverTimestamp()});
     toast('اتسجل الاستلام');
     await loadCustody();render();
   }catch(e){view.err=errMsg(e);render()}
