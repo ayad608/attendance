@@ -93,7 +93,7 @@ textarea{min-height:64px;resize:vertical}
 const CFG={apiKey:"AIzaSyAYHmXRlsIWDQcXl0guPznWPHzWSyTHeG0",authDomain:"quotes-nr.firebaseapp.com",projectId:"quotes-nr",storageBucket:"quotes-nr.firebasestorage.app",messagingSenderId:"300977193201",appId:"1:300977193201:web:f819e27e474548151b2950"};
 const SDK='https://www.gstatic.com/firebasejs/10.14.1/';
 const TZ='Africa/Cairo';
-const ROLE_AR={admin:'مسؤول',payroll:'مسؤول المرتبات',employee:'موظف',pending:'مستني الموافقة'};
+const ROLE_AR={owner:'الإدارة',admin:'الإدارة',payroll:'مسؤول المرتبات',employee:'موظف',pending:'مستني الموافقة'};
 
 let A=null,DB=null,api=null;
 let me=null, myReq=null, todayRow=null, hist=[], team=[], pending=[], dayRows=[], daySel=null;
@@ -819,8 +819,8 @@ function isOwnerAcc(){return !!(me&&me.ownerAcc===true)}
 function isAdminAcc(){return !!(me&&(me.role==='admin'||me.role==='owner'||isOwnerAcc()))}
 function roleLabel(){
   if(!me)return '';
-  if(isOwnerAcc())return 'المالك';
-  if(me.role==='admin')return ROLE_AR.admin||'مسؤول';
+  // الوظيفة هي اللي بتتعرض. الملكية بتتضاف كسطر لوحده في «حسابي» ومش بتغيّر اللقب.
+  if(me.role==='admin'||me.role==='owner'||isOwnerAcc())return 'الإدارة';
   if(me.supervisor===true)return 'مسؤول صيانة';
   return ROLE_AR[me.role]||'';
 }
@@ -935,7 +935,7 @@ function teamBody(){
     <label>اسم المستخدم (حروف إنجليزي)</label><input id="nu" placeholder="مثال: mohamed" autocapitalize="none" autocorrect="off">
     <label>الاسم اللي يظهر</label><input id="nn" placeholder="مثال: محمد علي">
     <label>كلمة المرور</label><input id="np" placeholder="٦ حروف على الأقل">
-    <label>الدور</label><select id="nr"><option value="employee">موظف</option><option value="payroll">مسؤول المرتبات</option><option value="admin">مسؤول</option></select>
+    <label>الدور</label><select id="nr"><option value="employee">موظف</option><option value="payroll">مسؤول المرتبات</option><option value="admin">الإدارة</option></select>
     <div style="margin-top:10px"><button class="btn good sm" id="ncreate">إنشاء الحساب</button></div>
   </div>
   <div class="card"><h2>طلبات مستنية الموافقة (${pending.length})</h2>
@@ -961,6 +961,7 @@ function accountBody(){
   return `<div class="card center">
     <div class="big" style="font-size:22px">${esc(me.name||'')}</div>
     <div class="muted">${esc(roleLabel())}</div>
+    ${isOwnerAcc()?'<div class="muted" style="margin-top:4px">مالك البرنامج</div>':''}
     <div class="muted" style="margin-top:6px">${me.deviceId?'مربوط بجهاز':'لسه مش مربوط بجهاز'}</div>
     <div class="muted" style="margin-top:10px">الشركة: ${esc(CNAME||'—')}</div>
     ${COYS.length>1?`<div style="margin-top:8px">${COYS.map(x=>`<button class="btn ghost" data-cid="${esc(x.cid)}" style="margin:4px 0">${esc(x.name||x.cid)}${x.cid===CID?' ✓':''}</button>`).join('')}</div>`:''}
