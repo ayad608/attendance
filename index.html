@@ -708,8 +708,11 @@ async function doCheckIn(site){
       throw Object.assign(new Error('device'),{code:'permission-denied'});
     }
     const day=cairoDay();
+    toast(geoFirstTry()?'بنسجل مكانك… هيسألك إذن الموقع أول مرة':'بنسجل مكانك…');
+    const g=await geoFix(geoWait());geoDone();
     const base={uid:me.uid,name:me.name||'',day,deviceId:deviceId(),inAt:api.serverTimestamp(),outAt:null,
-      siteId:site?site.id:'',siteName:site?String(site.name||''):''};
+      siteId:site?site.id:'',siteName:site?String(site.name||''):'',
+      inGeo:g.ok?{lat:g.lat,lon:g.lon,acc:g.acc,at:g.at}:null,inGeoErr:g.ok?'':g.err};
     await api.setDoc(api.doc(DB,'attendance',me.uid+'_'+day),base);
     if(site){try{localStorage.setItem('nrc-last-site',site.id)}catch(e){}}
     view.busy=false;
@@ -741,7 +744,10 @@ async function doCheckOut(report){
         await api.setDoc(api.doc(DB,'reports',me.uid+'_'+cairoDay()),{uid:me.uid,name:me.name||'',day:cairoDay(),text:body,tasks:tasksOut,at:api.serverTimestamp()});
       }catch(e2){toast('التقرير ماتحفظش، بس الانصراف هيتسجل')}
     }
-    const outBase={outAt:api.serverTimestamp(),outDeviceId:deviceId()};
+    toast(geoFirstTry()?'بنسجل مكانك… هيسألك إذن الموقع أول مرة':'بنسجل مكانك…');
+    const g2=await geoFix(geoWait());geoDone();
+    const outBase={outAt:api.serverTimestamp(),outDeviceId:deviceId(),
+      outGeo:g2.ok?{lat:g2.lat,lon:g2.lon,acc:g2.acc,at:g2.at}:null,outGeoErr:g2.ok?'':g2.err};
     await api.updateDoc(api.doc(DB,'attendance',todayRow.id),outBase);
     view.busy=false;
     await refreshHome();
@@ -925,7 +931,9 @@ function dayBody(){
         <div class="n">${esc(t.name||'')}</div>
         <div class="t">${r?(inn?'حضور '+inn:'—')+' · '+(out?'انصراف '+out:'مفيش انصراف'):'<span class="pill bad">لم يسجل</span>'}
         ${r&&r.editNote?`<br><span class="muted">تعديل: ${esc(r.editNote)}</span>`:''}
-        ${r&&r.siteName?`<br><span class="muted">الموقع: ${esc(r.siteName)}</span>`:''}</div></div>
+        ${r&&r.siteName?`<br><span class="muted">الموقع: ${esc(r.siteName)}</span>`:''}
+        ${r&&r.inGeo&&r.inGeo.lat!=null?`<br><a class="muted" href="${mapsLink(r.inGeo.lat,r.inGeo.lon)}" target="_blank" rel="noopener">📍 مكان الحضور${r.inGeo.acc?` (±${r.inGeo.acc}م)`:''}</a>`:(r&&r.inGeoErr?`<br><span class="muted">📍 ${esc(geoNote(r.inGeoErr))}</span>`:'')}
+        ${r&&r.outGeo&&r.outGeo.lat!=null?`<br><a class="muted" href="${mapsLink(r.outGeo.lat,r.outGeo.lon)}" target="_blank" rel="noopener">📍 مكان الانصراف${r.outGeo.acc?` (±${r.outGeo.acc}م)`:''}</a>`:(r&&r.outGeoErr?`<br><span class="muted">📍 ${esc(geoNote(r.outGeoErr))}</span>`:'')}</div></div>
         <span class="pill">تعديل</span></div>`}).join('')||'<div class="muted">مفيش موظفين معتمدين لسه.</div>'}
   </div>`;
 }
@@ -969,6 +977,32 @@ function accountBody(){
     <div class="muted" style="margin-top:4px">البرنامج بيحدّث نفسه لوحده أول ما تبقى فيه نسخة جديدة، وأول ما تخلص اللي في إيدك.</div>
   </div>
   <button class="btn ghost" id="out">تسجيل خروج</button>`;
+}
+function geoFix(ms){
+  return new Promise(res=>{
+    let done=false;
+    const fin=o=>{if(!done){done=true;res(o)}};
+    try{
+      if(!navigator.geolocation)return fin({ok:false,err:'unsupported'});
+      const t=setTimeout(()=>fin({ok:false,err:'timeout'}),ms||4000);
+      navigator.geolocation.getCurrentPosition(
+        p=>{clearTimeout(t);fin({ok:true,lat:Number(p.coords.latitude.toFixed(6)),lon:Number(p.coords.longitude.toFixed(6)),
+             acc:Math.round(p.coords.accuracy||0),at:Date.now()})},
+        e=>{clearTimeout(t);fin({ok:false,err:(e&&e.code===1)?'denied':(e&&e.code===3)?'timeout':'unavailable'})},
+        {enableHighAccuracy:true,timeout:ms||4000,maximumAge:60000}
+      );
+    }catch(e){fin({ok:false,err:'unavailable'})}
+  });
+}
+function geoFirstTry(){try{return localStorage.getItem('nrc-geo-once')!=='1'}catch(e){return false}}
+function geoWait(){return geoFirstTry()?8000:4000}
+function geoDone(){try{localStorage.setItem('nrc-geo-once','1')}catch(e){}}
+function geoNote(err){
+  if(!err)return '';
+  if(err==='denied')return 'الموقع مرفوض';
+  if(err==='timeout')return 'الموقع ما جاش في الوقت';
+  if(err==='unsupported')return 'مفيش GPS';
+  return 'الموقع مش متاح';
 }
 function getPos(){
   return new Promise(res=>{
@@ -1256,7 +1290,7 @@ function authBody(){
 }
 /* ================= التحديث التلقائي =================
    نفس فكرة برنامج الوطنية: نسأل عن رقم النسخة، ونستنى «لحظة آمنة» قبل أي تحديث. */
-const APP_V=10;
+const APP_V=11;
 let UPD={avail:0,pending:false,bar:false,busy:0,timer:null,fail:false};
 function updInputsDirty(){
   try{
