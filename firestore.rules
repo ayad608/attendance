@@ -551,7 +551,7 @@ service cloud.firestore {
               && request.resource.data.get('day','') == resource.data.get('day','')
               && request.resource.data.get('inAt',null) == resource.data.get('inAt',null)
               && request.resource.data.diff(resource.data).affectedKeys()
-                   .hasOnly(['outAt','outDeviceId','siteId','siteName']));
+                   .hasOnly(['outAt','outDeviceId','siteId','siteName','outGeo','outGeoErr']));
         allow delete: if c_isOwner(cid) || c_isAdmin(cid);
       }
       match /advances/{id} {

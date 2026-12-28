@@ -1,5 +1,5 @@
 // نسخة بسيطة: أي فتح للبرنامج بيجيب آخر نسخة من النت، والكاش للطوارئ بس.
-const C = 'attendance-v10';
+const C = 'attendance-v11';
 const CORE = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './vendor/leaflet.js', './vendor/leaflet.css'];
 
 self.addEventListener('install', e => {
