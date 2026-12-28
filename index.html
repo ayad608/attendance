@@ -195,6 +195,17 @@ async function initFB(){
     signIn:auM.signInWithEmailAndPassword,signOut:auM.signOut,createUser:auM.createUserWithEmailAndPassword,
     resetMail:auM.sendPasswordResetEmail,onAuth:auM.onAuthStateChanged
   };
+  /* كل كتابة بتتعدّ، وأي فشل بيوقف التحديث التلقائي لحد ما تنجح اللي بعدها */
+  ['setDoc','updateDoc','deleteDoc'].forEach(function(k){
+    const f=api[k];
+    if(typeof f!=='function')return;
+    api[k]=async function(){
+      UPD.busy++;
+      try{const r=await f.apply(null,arguments);UPD.fail=false;return r}
+      catch(e){UPD.fail=true;throw e}
+      finally{UPD.busy=Math.max(0,UPD.busy-1)}
+    };
+  });
 }
 
 /* ================= تحميل الحساب ================= */
@@ -203,6 +214,7 @@ async function boot(){
   api.onAuth(A,async u=>{
     if(!u){me=null;myReq=null;view={name:'login',err:'',tab:'home',busy:false};render();return}
     await loadAccount(u.uid);
+    try{updStart()}catch(e){}
   });
 }
 async function loadAccount(uid){
@@ -869,6 +881,8 @@ function accountBody(){
     <div class="big" style="font-size:22px">${esc(me.name||'')}</div>
     <div class="muted">${esc(ROLE_AR[me.role]||me.role||'')}</div>
     <div class="muted" style="margin-top:6px">${me.deviceId?'مربوط بجهاز':'لسه مش مربوط بجهاز'}</div>
+    <div class="muted" style="margin-top:10px">النسخة ${APP_V}</div>
+    <div class="muted" style="margin-top:4px">البرنامج بيحدّث نفسه لوحده أول ما تبقى فيه نسخة جديدة، وأول ما تخلص اللي في إيدك.</div>
   </div>
   <button class="btn ghost" id="out">تسجيل خروج</button>`;
 }
@@ -1155,6 +1169,73 @@ function authBody(){
   return `<div class="card center"><div class="big" style="font-size:20px">مرتبات وعهد</div>
     <div class="muted">جاري التحميل…</div></div>`;
 }
+/* ================= التحديث التلقائي =================
+   نفس فكرة برنامج الوطنية: نسأل عن رقم النسخة، ونستنى «لحظة آمنة» قبل أي تحديث. */
+const APP_V=7;
+let UPD={avail:0,pending:false,bar:false,busy:0,timer:null,fail:false};
+function updInputsDirty(){
+  try{
+    if(document.getElementById('sheet'))return true;   // أي شيت مفتوح
+    const els=document.querySelectorAll('#app input,#app textarea,#app select');
+    for(let i=0;i<els.length;i++){
+      const el=els[i];
+      if(el.type==='checkbox'||el.type==='radio'||el.readOnly||el.disabled)continue;
+      if(String(el.value==null?'':el.value).trim()!=='')return true;
+    }
+    return false;
+  }catch(e){return true}
+}
+function updCan(){
+  if(UPD.busy>0)return false;
+  if(UPD.fail)return false;
+  if(view&&view.busy)return false;
+  if(updInputsDirty())return false;
+  return true;
+}
+function updReload(){location.reload()}
+function updBar(){
+  let el=document.getElementById('updbar');
+  if(!UPD.bar){if(el&&el.parentNode)el.parentNode.removeChild(el);try{document.body.classList.remove('hasupd')}catch(e){};return}
+  try{document.body.classList.add('hasupd')}catch(e){}
+  if(!el){el=document.createElement('div');el.id='updbar';document.body.appendChild(el)}
+  el.innerHTML='<span>فيه تحديث جديد للبرنامج</span><button type="button" id="updbtn">حدّث دلوقتي</button>';
+  const b=el.querySelector('#updbtn');
+  if(b)b.onclick=function(){
+    if(!updCan()){toast('خلّص اللي في إيدك الأول — فيه كلام لسه ما اتحفظش');return}
+    try{localStorage.setItem('att-upd-v',String(UPD.avail));localStorage.setItem('att-upd-at',String(Date.now()))}catch(e){}
+    updReload();
+  };
+}
+function updApply(){
+  if(!UPD.avail)return;
+  if(document.visibilityState!=='visible'){UPD.pending=true;return}
+  if(!updCan()){UPD.bar=true;updBar();return}
+  let lastV=0,lastAt=0;
+  try{lastV=+localStorage.getItem('att-upd-v')||0;lastAt=+localStorage.getItem('att-upd-at')||0}catch(e){}
+  if(lastV===UPD.avail&&(Date.now()-lastAt)<10*60*1000)return;
+  UPD.bar=false;updBar();
+  try{localStorage.setItem('att-upd-v',String(UPD.avail));localStorage.setItem('att-upd-at',String(Date.now()))}catch(e){}
+  updReload();
+}
+async function updCheck(){
+  if(!api)return;
+  try{
+    const r=await fetch('version.json?t='+Date.now(),{cache:'no-store'});
+    if(r.ok){const j=await r.json();if(+j.v>APP_V){UPD.avail=+j.v}}
+  }catch(e){}
+  try{const reg=await navigator.serviceWorker.getRegistration();if(reg)reg.update()}catch(e){}
+  updApply();
+}
+function updStart(){
+  if(UPD.timer)return;
+  UPD.timer=setInterval(updCheck,5*60*1000);
+  setTimeout(updCheck,20000);
+  document.addEventListener('visibilitychange',function(){
+    if(document.visibilityState==='visible'){updApply();updCheck()}
+    else if(UPD.avail){UPD.pending=true}
+  });
+  window.addEventListener('online',function(){updCheck()});
+}
 function render(){
   const app=$('#app');
   if(view.name==='app'){
@@ -1183,6 +1264,7 @@ function render(){
   wire();
   if(view.name==='app'&&view.tab==='chat'&&view.chatAuto){view.chatAuto=false;try{window.scrollTo(0,document.body.scrollHeight)}catch(e){}}
   if(view.name==='app')syncReminders();
+  try{updBar()}catch(e){}
 }
 function editSheet(){
   const e=view.edit;

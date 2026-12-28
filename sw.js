@@ -1,5 +1,5 @@
 // نسخة بسيطة: أي فتح للبرنامج بيجيب آخر نسخة من النت، والكاش للطوارئ بس.
-const C = 'attendance-v6';
+const C = 'attendance-v7';
 const CORE = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -16,6 +16,8 @@ self.addEventListener('activate', e => e.waitUntil(
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
+  let vu;try{vu=new URL(req.url)}catch(err){return}
+  if (vu.pathname.indexOf('version.json') >= 0) return;   // ملف النسخة للشبكة دايمًا — الكاش بيقفل التحديث
   const isDoc = req.mode === 'navigate' || (req.headers.get('accept') || '').indexOf('text/html') >= 0;
   if (isDoc) {
     e.respondWith(
