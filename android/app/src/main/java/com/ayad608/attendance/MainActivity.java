@@ -434,6 +434,14 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void setTaskAlerts(String json) {
+            try {
+                Reminders.saveTasks(MainActivity.this, json);
+            } catch (Exception ignored) {
+            }
+        }
+
+        @JavascriptInterface
         public String notifStatus() {
             if (Build.VERSION.SDK_INT >= 33
                     && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {

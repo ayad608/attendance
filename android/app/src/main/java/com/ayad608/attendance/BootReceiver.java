@@ -9,6 +9,7 @@ public class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context c, Intent intent) {
         Reminders.reschedule(c);
+        Reminders.scheduleTasks(c);
         ChatWatcher.schedule(c);
     }
 }
