@@ -1295,7 +1295,7 @@ function authBody(){
 }
 /* ================= التحديث التلقائي =================
    نفس فكرة برنامج الوطنية: نسأل عن رقم النسخة، ونستنى «لحظة آمنة» قبل أي تحديث. */
-const APP_V=12;
+const APP_V=13;
 let UPD={avail:0,pending:false,bar:false,busy:0,timer:null,fail:false};
 function updInputsDirty(){
   try{
@@ -1758,7 +1758,7 @@ function taskTiming(due,att,day){
   const base=cairoToDate(day||cairoDay(t),due);
   if(!base)return {txt:'',late:false,missed:false};
   const mins=Math.round((t.getTime()-base.getTime())/60000);
-  if(mins<=0)return {txt:'قبل الميعاد '+Math.abs(mins)+' د',late:false,missed:false};
+  if(mins<=0){const b=Math.abs(mins);return {txt:b?('قبل الميعاد '+b+' د'):'في الميعاد',late:false,missed:false}}
   if(mins<=60)return {txt:'في الميعاد (+'+mins+' د)',late:false,missed:false};
   return {txt:'متأخر '+mins+' د',late:true,missed:false};
 }
